@@ -704,6 +704,14 @@ def typed_input(t):
     return None
 
 
+def own_leftover(cur, text):
+    """입력칸에 남은 글(cur)이 보내려는 글(text)과 같은지 — 앞서 같은 글을 보내다 Enter 를 못 누르고 남긴 것. 빈칸과 이미지
+    표시([Image #N]·[이미지 N])는 빼고 본다(이미지는 늦게 읽혀 붙는 자리·번호가 달라진다)."""
+    def norm(x):
+        return re.sub(r"\s+", "", re.sub(r"\[Image #\d+\]", "", IMAGE_TOKEN.sub("", x or "")))
+    return bool(cur) and len(norm(cur)) >= 8 and norm(cur) == norm(text)
+
+
 def _same_input(a, b):
     return re.sub(r"\s+", "", a or "") == re.sub(r"\s+", "", b or "")
 

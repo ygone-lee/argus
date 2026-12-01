@@ -85,6 +85,10 @@ def tick():
                 text = note["text"] or ""
                 # 보내기 「직전」 시각을 기준으로 — 빠른 모델은 보내기 확인이 끝나기 전에 답을 마쳐, 끝난 뒤 시각을 적으면
                 # 그 응답 완료(state_at)가 기준보다 앞서 다음 예약이 영영 나가지 않았다
+                # 앞선 시도가 같은 글을 넣고 Enter 를 못 눌러 입력칸에 남겼으면 비우고 다시 보낸다(이어 붙지 않게)
+                cur = focus.typed_input(tg)
+                if focus.own_leftover(cur, text):
+                    focus.clear_input(tg, cur)
                 before = store.now()
                 if "\n" in text or images:
                     ok, err = focus.type_text(tg, text, images)
