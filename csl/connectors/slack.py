@@ -5,6 +5,8 @@ mpim:history mpim:read search:read users:read — 설치 후 User OAuth Token(xo
 앱은 매니페스트를 실은 링크(SETUP_URL)로 만든다: 워크스페이스 고르기 → Create → Install → 토큰 복사.
 마지막으로 받은 메시지 시각부터 이어 받는다(잠들었다 깨도 빠짐없이, 최대 7일). 검색은 100개씩 최대 10페이지,
 매번 5분 겹쳐 본다(같은 키는 한 번만). 내 글·봇(users.info 로 판별)은 뺀다.
+그룹 DM 은 내가 들어 있기만 하면 모든 글이 `to:me` 로 잡힌다 — 나에게 한 말인지 브레인이 가릴 수 있게 제목에 인원·사람을
+(「그룹 DM(9명): a, b, c …」), 본문의 멘션은 이름으로(나는 「@나」) 바꿔 넘긴다.
 """
 import json
 import re
@@ -21,6 +23,7 @@ MAX_GAP = 7 * 86400
 OVERLAP = 5 * 60
 SEARCH_PAGES = 10
 HERE = re.compile(r"<!(here|channel|everyone)>")
+GROUP_TTL = 86400   # 그룹 DM 사람 목록을 다시 읽는 간격
 MENTION = re.compile(r"<@([UW][A-Z0-9]+)(?:\|[^>]*)?>")
 
 
@@ -53,6 +56,12 @@ def _call(tok, method, **params):
             raise RateLimited(method)
         raise RuntimeError("%s: %s" % (method, d.get("error")))
     return d
+
+
+def _names(text, uid, person):
+    """<@U…> 멘션을 @이름 으로(나는 @나), <!here> 류를 @here 로 — 누구에게 한 말인지 읽히게."""
+    text = MENTION.sub(lambda g: "@" + ("나" if g.group(1) == uid else (person(g.group(1))[0] or g.group(1))), text)
+    return HERE.sub(lambda g: "@" + g.group(1), text)
 
 
 class Slack(Connector):
@@ -98,6 +107,7 @@ class Slack(Connector):
         since = float(st.get("last") or (time.time() - LOOKBACK))
         oldest = max(since - OVERLAP, time.time() - MAX_GAP)
         people = st.setdefault("people", {})
+        groups = st.setdefault("groups", {})
         out = []
 
         def person(user_id):
@@ -110,6 +120,21 @@ class Slack(Connector):
                     people[user_id] = [user_id, False]
             return people.get(user_id) or ["", False]
 
+        def group(ch_id):
+            """「그룹 DM(N명): 나 빼고 이름 …」 — 사람 목록은 하루 한 번만 다시 읽는다."""
+            g = groups.get(ch_id)
+            if not g or time.time() - float(g.get("at") or 0) > GROUP_TTL:
+                try:
+                    ids = _call(tok, "conversations.members", channel=ch_id, limit=200).get("members") or []
+                    g = {"at": time.time(), "n": len(ids), "names": [person(u)[0] for u in ids if u != uid][:6]}
+                except RuntimeError:
+                    g = {"at": time.time(), "n": 0, "names": []}
+                groups[ch_id] = g
+            if not g.get("n"):
+                return "그룹 DM"
+            more = g["n"] - 1 - len(g["names"])
+            return "그룹 DM(%d명): %s%s" % (g["n"], ", ".join(g["names"]), " 외 %d명" % more if more > 0 else "")
+
         def add(kind, ch_id, label, m, link):
             ts = float(m.get("ts") or 0)
             if ts > oldest:
@@ -119,8 +144,10 @@ class Slack(Connector):
             name, bot = person(m.get("user"))
             if bot:
                 return
-            out.append(Item(ch_id + ":" + m["ts"], ts, ("DM: " + name) if label == "DM" else label, name, m.get("text") or "",
-                            link or "", kind, st.get("team") or ""))
+            if label == "그룹 DM":
+                label = group(ch_id)
+            out.append(Item(ch_id + ":" + m["ts"], ts, ("DM: " + name) if label == "DM" else label, name,
+                            _names(m.get("text") or "", uid, person), link or "", kind, st.get("team") or ""))
 
         for q, kind in (("<@%s>" % uid, "mention"), ("to:me", "dm")):
             for page in range(1, SEARCH_PAGES + 1):
@@ -198,8 +225,6 @@ class Slack(Connector):
                     people[u] = [u, False]
             return people.get(u) or [u or "봇", False]
 
-        def names(text):   # <@U…> 멘션을 @이름 으로(누구에게 한 말인지 읽히게)
-            return MENTION.sub(lambda g: "@" + ("나" if g.group(1) == uid else person(g.group(1))[0]), text)
         out = []
         for k in sorted(msgs, key=float)[:limit]:
             m = msgs[k]
@@ -210,7 +235,7 @@ class Slack(Connector):
             files = [{"name": f.get("name") or f.get("title") or "파일", "link": f.get("permalink") or "",
                       "type": f.get("pretty_type") or f.get("filetype") or ""} for f in m.get("files") or [] if isinstance(f, dict)]
             out.append({"ts": float(k), "me": u == uid, "who": "나" if u == uid else person(u)[0],
-                        "text": names(m.get("text") or "")[:600], "files": files})
+                        "text": _names(m.get("text") or "", uid, person)[:600], "files": files})
         return out
 
 
