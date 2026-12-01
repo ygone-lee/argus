@@ -3182,6 +3182,7 @@ class Handler(BaseHTTPRequestHandler):
             handle, err = terminal_target(conn, sess)
             if not handle:
                 return self._send(409, {"error": err})
+            focus.make_room(handle)   # 작은 칸 크기로 줄어 입력칸이 화면 밑으로 잘렸으면 잠깐 늘린다
             box = focus.dialog_text(handle)
             if box and focus._btw_view(focus._screen(handle), "")[1] is not None:
                 focus._raw(handle, focus.ESC)   # 지난 곁질문(/btw) 창이 열린 채 남아 있으면 닫는다(목록은 남는다)

@@ -91,6 +91,23 @@ class Web(Tmux):
     def release(self, argv):
         pass   # 보드 터미널 세션 자체에 붙었다 — 떼기만 하고 세션은 둔다
 
+    def grow(self, handle, rows):
+        """창을 잠깐 rows 줄로 늘린다 — 칸 안의 작은 터미널에 맞춰 줄어든 창에서 Claude Code 화면이 높이를 넘으면 입력칸이
+        화면 밑으로 잘려 보드가 보낸 글을 확인할 수 없다. 이미 그만큼 높으면 그대로. 늘렸으면 True(되돌리기는 ungrow)."""
+        if not self.valid(handle):
+            return False
+        r = self._t("display-message", "-p", "-t", _pane(handle), "#{window_height}")
+        h = r.stdout.strip() if r else ""
+        if not h.isdigit() or int(h) >= rows:
+            return False
+        return bool(self._t("resize-window", "-t", _pane(handle), "-y", str(rows)))
+
+    def ungrow(self, handle):
+        """grow 를 되돌린다 — 다시 마지막에 붙은 화면 크기를 따른다(window-size latest)."""
+        if self.valid(handle):
+            self._t("resize-window", "-A", "-t", _pane(handle))   # resize-window 은 window-size 를 manual 로 바꾼다 — 그 뒤에 푼다
+            self._t("set-option", "-wu", "-t", _pane(handle), "window-size")
+
     def session_of(self, handle):
         """그 창이 든 tmux 세션 이름(브라우저가 붙을 대상). 없으면 None."""
         r = self.valid(handle) and self._t("display-message", "-p", "-t", _pane(handle), "#{session_name}")

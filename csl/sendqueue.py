@@ -65,6 +65,7 @@ def tick():
             if not tg:
                 continue
             with focus.hold(tg):   # 확인부터 보내기까지 다른 조작(보드 보내기·되돌리기 …)이 끼지 않게
+                focus.make_room(tg)   # 작은 칸 크기로 줄어 입력칸이 화면 밑으로 잘렸으면 잠깐 늘린다(아니면 창이 떠 있다고 보고 기다리기만 한다)
                 if not focus.claude_alive(sess, tg) or focus.is_busy(tg) or focus.dialog_text(tg):
                     continue   # Claude 가 꺼졌거나 아직 바쁘거나 창이 떠 있으면 다음 차례에
                 # 보내기 직전에 예약을 가져온다 — 목록을 읽은 뒤 예약을 풀었거나 지웠거나 완료(직접 보냄)한 할 일은 보내지 않고,

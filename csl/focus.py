@@ -348,7 +348,82 @@ def bang(text):
     return (text or "").lstrip().startswith("!")
 
 
+ROOM_ROWS = 48     # 입력칸이 안 보일 때 잠깐 늘릴 창 높이(줄)
+ROOM_FOR = 5      # 초 — 보내기가 끝나면 바로 되돌리고(release_room), 보내지 않고 멈춘 경우에도 이만큼 뒤엔 되돌린다
+_room = {}        # handle → (되돌릴 시각, 터미널)
+_room_lock = threading.Lock()
+
+
+def make_room(t):
+    """입력칸이 화면에 안 보이면(칸 안의 작은 터미널 크기로 줄어든 창 — 입력칸 위에 피드백 초안 같은 상자가 붙으면 화면이 높이를
+    넘어 입력칸이 밑으로 잘린다, 12-01) 창을 잠깐 늘려 입력칸이 보이게 한다. 보내기 전 확인·보내기·들어갔는지 확인이 모두 화면의
+    입력칸을 보므로, 보내는 쪽(보드 보내기·예약 보내기·send_prompt·type_text)이 맨 먼저 부른다. 보내기가 끝나면(send_prompt·
+    type_text 가 돌아올 때) 바로 되돌린다 — 그 칸의 터미널을 보고 있으면 크기가 바뀌는 게 보이므로 짧게. 창이 떠서 보내지 않고
+    멈췄으면 ROOM_FOR 초 뒤 저절로 되돌린다."""
+    grow = getattr(t.terminal, "grow", None) if t else None
+    if not grow:
+        return
+    scr = _screen(t)
+    if _input_line_of(scr) is not None or _input_open(scr) is not None:
+        with _room_lock:
+            if t.handle in _room:
+                _room[t.handle] = (time.time() + ROOM_FOR, t.terminal)   # 늘린 채로 보내는 중 — 되돌리기를 미룬다
+        return
+    with _room_lock:
+        grown = t.handle in _room or grow(t.handle, ROOM_ROWS)
+        if not grown:
+            return
+        first = t.handle not in _room
+        _room[t.handle] = (time.time() + ROOM_FOR, t.terminal)
+    if first:
+        threading.Thread(target=_unroom, args=(t.handle,), daemon=True).start()
+    end = time.time() + 2.0
+    while time.time() < end:   # Claude Code 가 새 크기로 다시 그릴 때까지
+        time.sleep(0.2)
+        scr = _screen(t)
+        if _input_line_of(scr) is not None or _input_open(scr) is not None:
+            break
+
+
+def _unroom(handle):
+    """늘린 창을 ROOM_FOR 초 뒤에 되돌린다(그 전에 보내기가 끝나 release_room 이 되돌렸으면 할 일 없음)."""
+    while True:
+        with _room_lock:
+            if handle not in _room:
+                return
+            until, term = _room[handle]
+            if time.time() >= until:
+                break
+        time.sleep(min(0.5, max(0.1, until - time.time())))
+    with hold(Target(term, handle)):   # 보내는 도중에 줄이지 않게
+        with _room_lock:
+            got = _room.pop(handle, None)
+        if got:
+            term.ungrow(handle)
+
+
+def release_room(t):
+    """보내기가 끝났다 — make_room 으로 늘린 창을 바로 되돌린다."""
+    if not t:
+        return
+    with _room_lock:
+        got = _room.pop(t.handle, None)
+    if got:
+        got[1].ungrow(t.handle)
+
+
+def _restores_room(fn):
+    @functools.wraps(fn)
+    def run(t, *a, **k):
+        try:
+            return fn(t, *a, **k)
+        finally:
+            release_room(t)
+    return run
+
+
 @_serial
+@_restores_room
 def send_prompt(t, text, allow_bang=False):
     """한 줄 요청을 입력창에 넣고 Enter. (성공 여부, 단계 목록, 오류 문구)
 
@@ -357,6 +432,7 @@ def send_prompt(t, text, allow_bang=False):
         return False, [], "터미널을 찾지 못했습니다"
     if bang(text) and not allow_bang:
         return False, [], BANG_ERROR
+    make_room(t)
     box = dialog_text(t)
     if box:
         return False, [], "터미널에 선택 창이 떠 있습니다: " + box
@@ -443,6 +519,7 @@ IMAGE_TOKEN = re.compile(r"\[이미지 (\d+)\]")
 
 
 @_serial
+@_restores_room
 def type_text(t, text, image_paths, allow_bang=False):
     """여러 줄·이미지 메시지는 붙여넣기 대신 타이핑하듯 보낸다. (성공 여부, 오류 문구)
 
@@ -456,6 +533,7 @@ def type_text(t, text, image_paths, allow_bang=False):
         return False, "터미널을 찾지 못했습니다"
     if bang(text) and not allow_bang:
         return False, BANG_ERROR
+    make_room(t)
     box = dialog_text(t)
     if box:
         return False, "터미널에 선택 창이 떠 있습니다: " + box
