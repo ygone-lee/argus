@@ -616,6 +616,11 @@ def typed_input(t):
             body = [_undimmed(ln).replace("\xa0", " ") for ln in ansi[a + 1:b]]
             body[0] = body[0].lstrip()[1:] if body[0].lstrip()[:1] in ("❯", "!") else body[0]
             return "\n".join(x.rstrip() for x in body).strip()
+    # 입력칸 위에 다른 상자(피드백 초안 등)가 붙어 입력칸 아래 가로줄이 화면 밑으로 잘렸다 — 마지막 가로줄 아래가 입력칸
+    if rules and _box_start(plain, rules[-1]):
+        body = [_undimmed(ln).replace("\xa0", " ") for ln in ansi[rules[-1] + 1:]]
+        body[0] = body[0].lstrip()[1:] if body[0].lstrip()[:1] in ("❯", "!") else body[0]
+        return "\n".join(x.rstrip() for x in body).strip()
     return None
 
 
@@ -730,6 +735,8 @@ def dialog_text(t, wait=0.0):
     screen = _screen(t)   # 한 번만 읽는다(읽을 때마다 터미널 CLI 하위 프로세스)
     if _input_line_of(screen) is not None:
         return _dialog_above_input(screen)
+    if _input_open(screen) is not None:   # 입력칸 아래 가로줄이 화면 밑으로 잘렸을 뿐(위에 피드백 초안 같은 상자가 붙음) — 창이 아니다
+        return None
     lines = [ln.replace("\xa0", " ").rstrip() for ln in screen]
     # 창이 경계(── · ▔▔) 밑에 떠 있으면 그 경계부터 — 창 제목부터 보이게
     tops = [i for i, ln in enumerate(lines) if ln.lstrip().startswith(("──", "▔"))]
