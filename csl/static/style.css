@@ -149,6 +149,14 @@ input { font: inherit; color: inherit; }
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .chip.wt { background: var(--accent-soft); color: var(--accent); }
+.chip.ports-chip { border: 1px solid var(--border); background: var(--surface); color: var(--text-2); white-space: nowrap; }
+.ports-chip .pc-port { color: var(--working); font-weight: 650; text-decoration: none; font-variant-numeric: tabular-nums; }
+.ports-chip .pc-port:hover { text-decoration: underline; }
+.ports-chip .pc-more { border: 0; background: var(--surface-2); border-radius: 999px; padding: 0 6px; margin-left: 2px; font: inherit;
+  font-size: calc(11px * var(--fs, 1)); color: var(--text-2); cursor: pointer; }
+.ports-chip .pc-more:hover { color: var(--text); background: var(--surface-hover); }
+.bgt-row.pt-row { grid-template-columns: auto minmax(0, 1fr) auto; text-decoration: none; }
+.pt-port { color: var(--working); font-weight: 650; font-variant-numeric: tabular-nums; }
 .chip.diff-chip { border: 1px solid var(--border); background: var(--surface); color: var(--text-2); cursor: pointer; font-family: inherit; white-space: nowrap; }
 .chip.diff-chip:hover { border-color: var(--border-strong); color: var(--text); }
 .diff-chip .dc-a { color: var(--working); font-weight: 650; }

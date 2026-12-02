@@ -266,6 +266,32 @@ function diffChip(s) {
   return `<button class="chip diff-chip" data-action="open-diff" data-sid="${esc(s.session_id)}"
     title="커밋 안 한 변경 — 바뀐 파일 ${changed}개(+${x.add} −${x.del})${nw ? ` · 새 파일 ${nw}개` : ""} · 눌러서 보기 ( /diff )">🧾 ${body}</button>`;
 }
+// 이 세션 아래에서 도는 서버가 연 포트(개발 서버 등 — 서버가 10초마다 확인) — 칸 머리 정보 줄에 「🔌 :3000 +2」.
+// 머리 줄이 좁아 첫 포트 하나만 보이고(누르면 새 탭으로 열기), 옆 단추(하나면 ▾, 여럿이면 +N)를 누르면 칸 너비만큼
+// 전체 목록(프로세스 이름·주소·pid)을 펼친다
+const portsSig = s => (s.ports || []).map(p => p.port).join(",");
+// 127.0.0.1·::1 에만 열린 서버는 그 주소로(localhost 가 다른 쪽으로 풀리면 안 열린다)
+const portUrl = p => "http://" + (p.host === "127.0.0.1" ? "127.0.0.1" : p.host === "::1" ? "[::1]" : "localhost") + ":" + p.port;
+function portsChip(s) {
+  const ps = s.ports || [];
+  if (!ps.length) return "";
+  const p = ps[0];
+  return `<span class="chip ports-chip">🔌 <a class="pc-port" href="${portUrl(p)}" target="_blank" rel="noopener noreferrer"
+    title="이 세션이 띄운 서버 :${p.port} — ${esc(p.cmd)} (pid ${p.pid}) · 눌러서 새 탭으로 열기">:${p.port}</a> <button class="pc-more"
+    data-action="ports" data-sid="${esc(s.session_id)}" title="${ps.length > 1 ? `서버 포트 ${ps.length}개` : `:${p.port} ${esc(p.cmd)}`} — 눌러서 프로세스·주소·pid 보기">${ps.length > 1 ? "+" + (ps.length - 1) : "▾"}</button></span>`;
+}
+function portsHtml(s) {
+  const ps = s.ports || [];
+  if (!ps.length) return '<div class="bgt"><div class="muted xm-note">띄운 서버가 없습니다</div></div>';
+  return `<div class="bgt"><div class="bgt-head">🔌 서버 포트 <b>${ps.length}</b><span class="muted bgt-hint">이 세션 아래에서 도는 서버 · 눌러서 새 탭으로 열기</span></div>` +
+    ps.map(p => `<a class="bgt-row pt-row" href="${portUrl(p)}" target="_blank" rel="noopener noreferrer" title="${esc(portUrl(p))}">
+      <span class="pt-port">:${p.port}</span><span class="bgt-desc">${esc(p.cmd || "?")}</span>
+      <span class="bgt-time muted">${esc(p.host === "*" ? "모든 주소" : p.host || "")} · pid ${p.pid}</span></a>`).join("") + "</div>";
+}
+function togglePortsMenu(btn) {
+  const s = sessionById(btn.dataset.sid);
+  if (s) toggleColMenu(btn, "ports", portsHtml(s));
+}
 function placeChips(s, full) {
   const norm = x => String(x || "").toLowerCase().replace(/[^a-z0-9가-힣]/g, "");
   const wt = wtName(s);
@@ -1614,7 +1640,9 @@ async function refreshBoard(force) {
   if (b && (force || !S.boardCache.has(b.session_id) || S.boardCache.get(b.session_id).sig !== sigOf(b))) stale.push(b);
   try { await loadDetails(stale); } catch (e) { /* 다음 폴링에서 다시 */ }
   // 보드 칸(터미널·문서)은 대화를 불러오지 않으니, 바뀐 것(문서 저장·AI 끝남·셸 닫힘 …)을 순서 키에 실어 다시 그리게 한다
-  const order = cols.map(s => s.session_id + (s.board ? ":" + [s.title, s.mtime, s.msg_sig, s.ai_running, s.alive, s.shell, s.pinned, s.archived].join("/") : "")).join(",") + "|" + all.length;
+  // 세션 칸은 대화가 그대로여도 머리 칩(띄운 서버 포트·커밋 안 한 변경)이 바뀌면 다시 그린다
+  const order = cols.map(s => s.session_id + (s.board ? ":" + [s.title, s.mtime, s.msg_sig, s.ai_running, s.alive, s.shell, s.pinned, s.archived].join("/")
+    : ":" + portsSig(s) + "/" + dirtySig(s))).join(",") + "|" + all.length;
   if (stale.length || order !== S.boardOrder) {
     S.boardOrder = order;
     renderBoard();
@@ -1802,7 +1830,7 @@ function updateCol(col, s, rank, lastPin) {
   const d = displayState(s);
   const cached0 = S.boardCache.get(sid);
   const live = S.live.get(sid);
-  const key = [sigOf(s), famSig(s), bgSig(s), dirtySig(s), rank, live ? live.key : "", S.renaming === sid,
+  const key = [sigOf(s), famSig(s), bgSig(s), dirtySig(s), portsSig(s), rank, live ? live.key : "", S.renaming === sid,
     S.recapOpen.has(sid), S.uiVer, S.visibleCols.has(sid), S.activeCol === sid, lastPin, S.notesFolded.has(sid), isImporting(s),
     s.term_label, s.term_name, s.bg, s.running].join("|");
   if (col._key === key && col._detail === (cached0 && cached0.detail)) return;
@@ -1870,7 +1898,7 @@ function updateCol(col, s, rank, lastPin) {
       </div>
       ${s.brain /* 브레인은 패널에서 제목 줄을 숨기므로(패널 머리에 이름이 있다) 모델·권한은 아랫줄에 */
         ? `<div class="col-meta">${modelChip(s, d)}${permChip(s, d)}</div>`
-        : `<div class="col-meta">${agentChip(s)}<span class="chip proj" data-action="proj-color" data-root="${esc(s.project_root || s.cwd || "")}" title="${esc(s.project_root || "")} · 눌러서 색 바꾸기">${esc(s.project_name || base(s.project_root))}</span>${placeChips(s)}${diffChip(s)}</div>`}
+        : `<div class="col-meta">${agentChip(s)}<span class="chip proj" data-action="proj-color" data-root="${esc(s.project_root || s.cwd || "")}" title="${esc(s.project_root || "")} · 눌러서 색 바꾸기">${esc(s.project_name || base(s.project_root))}</span>${placeChips(s)}${portsChip(s)}${diffChip(s)}</div>`}
       ${goalChip(s, d)}
       ${s.state_detail && (d === "waiting" || d === "error") ? `<div class="col-detail">${esc(s.state_detail)}</div>` : ""}`);
   }
@@ -1900,6 +1928,7 @@ function updateCol(col, s, rank, lastPin) {
         title="${S.recapOpen.has(sid) ? "접기" : "눌러서 전체 보기"}"><div class="recap-clamp"><b>recap</b> ${esc(s.recap)}</div></div>` : "");
   const xm = $("#xMenu");   // 펼쳐 둔 백그라운드 작업 목록이면 내용만 새로
   if (!xm.hidden && xm.dataset.kind === "bgt" && xm.dataset.sid === sid) setHtml(xm, bgTasksHtml(s) || BGT_EMPTY);
+  if (!xm.hidden && xm.dataset.kind === "ports" && xm.dataset.sid === sid) setHtml(xm, portsHtml(s));
   const thread = col.querySelector(".col-thread");
   const visible = S.visibleCols.has(sid);
   // 안 보이는 칸은 이미 그린 대화를 그대로 두고(다시 보일 때 갱신), 한 번도 안 그렸으면 자리만 표시
@@ -1983,7 +2012,7 @@ const CLOSE_OUTSIDE = [
   ["#projMenu", "#projMenu, #projBtn, #projColorMenu"], ["#projColorMenu", "#projColorMenu, [data-proj-color], [data-action=proj-color]"], ["#colMenu", "#colMenu, .col-menu-btn"], ["#newMenu", "#newMenu, #newBtn"],
   ["#ctxMenu", "#ctxMenu, .ctx-chip"], ["#modelMenu", "#modelMenu, .model-chip"], ["#topMenu", ".top-menu-wrap"],
   ["#searchPanel", "#searchPanel, #search"],
-  ["#xMenu", "#xMenu, .turn-rw, .perm-chip, .goal-chip, #agentsBtn, .col-menu-btn, #colMenu, .bgt-chip, .fork-chip"],
+  ["#xMenu", "#xMenu, .turn-rw, .perm-chip, .goal-chip, #agentsBtn, .col-menu-btn, #colMenu, .bgt-chip, .pc-more, .fork-chip"],
 ];
 document.addEventListener("pointerdown", e => {
   for (const [menu, keep] of CLOSE_OUTSIDE) {
@@ -2463,12 +2492,17 @@ function bgtChip(s) {
     title="이 세션이 띄운 백그라운드 작업(서브에이전트·명령) — 눌러서 목록">⚙ ${run ? `<b>${run}</b> 진행` : ""}${run && ts.length - run ? " · " : ""}${ts.length - run ? `${ts.length - run} 끝남` : ""}</button>`;
 }
 function toggleBgtMenu(chip) {
+  const s = sessionById(chip.dataset.sid);
+  if (s) toggleColMenu(chip, "bgt", bgTasksHtml(s) || BGT_EMPTY);
+}
+// 칸 머리 칩을 누르면 머리 바로 아래에 칸 너비만큼 펼치는 목록(백그라운드 작업·서버 포트). 같은 칩을 다시 누르면 닫는다
+function toggleColMenu(chip, kind, html) {
   const sid = chip.dataset.sid, m = $("#xMenu");
-  if (!m.hidden && m.dataset.kind === "bgt" && m.dataset.sid === sid) return closeXMenu();
-  const s = sessionById(sid), col = chip.closest(".col");
-  if (!s || !col) return;
-  openXMenu(null, bgTasksHtml(s) || BGT_EMPTY);
-  m.dataset.kind = "bgt";
+  if (!m.hidden && m.dataset.kind === kind && m.dataset.sid === sid) return closeXMenu();
+  const col = chip.closest(".col");
+  if (!col) return;
+  openXMenu(null, html);
+  m.dataset.kind = kind;
   m.dataset.sid = sid;
   m.classList.add("bgt-menu");
   // 칸 머리 바로 아래, 칸 너비만큼(양옆 6px 안쪽)
@@ -3197,7 +3231,7 @@ $("#colMenu").addEventListener("click", async e => {
 });
 $("#board").addEventListener("scroll", () => {
   $("#colMenu").hidden = true; $("#ctxMenu").hidden = true;
-  if ($("#xMenu").dataset.kind === "bgt") closeXMenu();   // 칸 너비에 맞춰 붙인 목록 — 칸이 움직이면 닫는다
+  if (["bgt", "ports"].includes($("#xMenu").dataset.kind)) closeXMenu();   // 칸 너비에 맞춰 붙인 목록 — 칸이 움직이면 닫는다
 }, { passive: true });
 
 // ------------------------------------------------------------------ 컨텍스트 도넛 → 컴팩트(/compact [남길 말])
@@ -6126,6 +6160,7 @@ document.addEventListener("click", async e => {
   if (a === "bg-task") { closeXMenu(); return openBgTask(el.dataset.sid, el.dataset.tid); }
   if (a === "prompt-pick") return pickPrompt(el);
   if (a === "bg-tasks") return toggleBgtMenu(el);
+  if (a === "ports") return togglePortsMenu(el);
   if (a === "toggle-recap") {
     // 글을 끌어서 고른 것(복사하려고)이면 접고 펴지 않는다 — 놓을 때 click 이 같이 와서 바로 풀려 버린다
     const sel = getSelection();

@@ -21,7 +21,7 @@ from urllib.parse import parse_qs, urlparse
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from csl import agentsetup, boards, brain, cardchat, codex, commands, config, connectors, daily, delegate, devlog, focus, gitreport, hook, inboxrun, locate, notesreport, sendqueue, skills, store, terminals, update, webterm  # noqa: E402
+from csl import agentsetup, boards, brain, cardchat, codex, commands, config, connectors, daily, delegate, devlog, focus, gitreport, hook, inboxrun, locate, notesreport, ports, sendqueue, skills, store, terminals, update, webterm  # noqa: E402
 from csl.terminals import tmux as tmux_term  # noqa: E402
 from csl.terminals import web as web_term  # noqa: E402
 
@@ -1788,6 +1788,10 @@ def list_state(conn, days, show_archived):
             # 원격(Remote Control): 실행 목록이 알려 주는 지금 연결된 원격 세션 — 훅 기록(환경 변수)보다 정확하다(자동 연결도 보인다)
             if running is not None:
                 s["remote"] = (running.get(s["session_id"]) or {}).get("bridge") or None
+        # 이 세션 아래에서 도는 서버가 연 포트(개발 서버 등) — 칸 머리 칩. 보드 터미널이면 그 창 아래, 아니면 Claude 프로세스 아래
+        s["ports"] = ports.of_session(pane=tmux_term._pane(handle) if s["term_web"] else None,
+                                      pid=None if cx else ((running or {}).get(s["session_id"]) or {}).get("pid")) \
+            if s["state"] != "ended" else []
         s.pop("terminal", None)
         if cx:
             s["ctx"] = codex.context_info(s.get("transcript_path"))
@@ -4090,6 +4094,7 @@ def main():
     daily.start_scheduler()
     delegate.start_watcher()   # 세션에 맡긴 인박스 카드 지켜보기
     sendqueue.start()          # 넥스트 액션 「끝나면 보내기」
+    ports.start()              # 세션이 띄운 서버의 포트(칸 머리 칩)
     update.start_scheduler(restart_server)   # 몇 시간마다 새 버전 확인 · 자동이면 조용할 때 받기
     threading.Thread(target=_reap_loop, daemon=True).start()   # 정상 종료한 세션의 빈 탭 닫기
     threading.Thread(target=_clear_loop, daemon=True).start()  # /clear 한 세션을 기본 모델로

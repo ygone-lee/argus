@@ -1,7 +1,7 @@
 """Argus 브레인이 쓰는 보드 명령(brain/argus 가 부른다). 보드 서버(127.0.0.1)에 묻고 사람이 읽기 쉬운 글로 찍는다.
 
     ./argus sessions [--codex|--claude] [--brief] [--all]   지금 세션 목록(보드 순서) — 에이전트(Claude Code·Codex)·모델·
-                                    권한·컨텍스트·터미널·변경 파일까지. 세션은 ID 앞자리(8자)로 가리킨다(--brief 는 두 줄씩)
+                                    권한·컨텍스트·터미널·변경 파일·띄운 서버 포트까지. 세션은 ID 앞자리(8자)로 가리킨다(--brief 는 두 줄씩)
     ./argus usage                  사용량 한도(Claude Code 5시간·주간, Codex 주간 등 — 권장 속도·초기화까지). sessions 맨 위에도 나온다
     ./argus usage refresh          Fable 등 모델별 주간 한도를 지금 새로 받고 보기(평소엔 30분마다 저절로)
     ./argus session <ID앞자리|제목 일부> [턴수]   한 세션의 최근 대화·넥스트 액션
@@ -281,6 +281,8 @@ def cmd_sessions(args):
             d = s.get("dirty") or {}
             print("   폴더 " + folder + (" · 커밋 안 한 변경 %d파일(+%d −%d)" % (d["files"], d.get("add") or 0, d.get("del") or 0)
                                           if d.get("files") else ""))
+        if s.get("ports"):
+            print("   서버 포트 " + " · ".join("http://localhost:%d (%s)" % (p["port"], p.get("cmd") or "?") for p in s["ports"]))
         if s.get("started_at"):
             print("   시작 %s · 마지막 활동 %s" % (ago(s["started_at"]), ago(s.get("last_activity"))))
         if s.get("goal"):
