@@ -270,8 +270,9 @@ function diffChip(s) {
 // 머리 줄이 좁아 첫 포트 하나만 보이고(누르면 새 탭으로 열기), 옆 단추(하나면 ▾, 여럿이면 +N)를 누르면 칸 너비만큼
 // 전체 목록(프로세스 이름·주소·pid)을 펼친다
 const portsSig = s => (s.ports || []).map(p => p.port).join(",");
-// 127.0.0.1·::1 에만 열린 서버는 그 주소로(localhost 가 다른 쪽으로 풀리면 안 열린다)
-const portUrl = p => "http://" + (p.host === "127.0.0.1" ? "127.0.0.1" : p.host === "::1" ? "[::1]" : "localhost") + ":" + p.port;
+// 늘 localhost 로 연다 — 브라우저가 localhost 를 ::1·127.0.0.1 둘 다로 시도하므로 한쪽에만 열린 서버도 열린다
+// (개발 서버가 보여 주는 주소·쿠키·OAuth 콜백도 대개 localhost 기준)
+const portUrl = p => "http://localhost:" + p.port;
 function portsChip(s) {
   const ps = s.ports || [];
   if (!ps.length) return "";
