@@ -11,6 +11,7 @@ import os
 import re
 import secrets
 import shlex
+import signal
 import subprocess
 import sys
 import threading
@@ -1464,6 +1465,30 @@ def codex_resume(conn, sess):
                  "message": "보드 터미널에서 이어 열었습니다" if ready else "보드 터미널에서 여는 중입니다 — 터미널에 선택 창이 떠 있으면 먼저 골라 주세요"}
 
 
+def terminate_agent(pid, alive, want, wait=10.0):
+    """보드가 키를 넣을 수 없는 터미널(iTerm2·터미널.app·Ghostty·VS Code …)에서 도는 Claude Code·Codex 를 끝낸다 — 그 프로세스에
+    SIGTERM. Claude Code 는 신호를 받으면 바로 정상 종료하고(종료 훅도 돈다) 대화는 기록 파일에 남아 --resume 으로 이어진다.
+    pid 가 다른 프로그램으로 바뀌었으면(want 가 명령줄에 없으면) 건드리지 않는다. alive(): 아직 돌고 있는지. (성공, 오류)."""
+    try:
+        args = subprocess.run(["ps", "-o", "args=", "-p", str(pid)], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        args = ""
+    if want not in args:
+        return False, "그 세션의 %s 프로세스를 찾지 못했습니다 — 그 터미널에서 끝낸 뒤 다시 눌러 주세요" % want
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except ProcessLookupError:
+        return True, None
+    except OSError as e:
+        return False, "끝내지 못했습니다: %s" % e
+    end = time.time() + wait
+    while time.time() < end:
+        time.sleep(0.3)
+        if not alive():
+            return True, None
+    return False, "%s 가 끝나지 않았습니다 — 그 터미널을 확인해 주세요" % want
+
+
 def codex_import(conn, sess, body):
     # 끝내고 다시 여는 사이(잠깐 「종료」)에도 칸을 두도록 가져오는 중으로 표시하고, 끝나면(성공·실패 모두) 바로 지운다
     IMPORTING[sess["session_id"]] = store.now()
@@ -1475,7 +1500,7 @@ def codex_import(conn, sess, body):
 
 def _codex_import(conn, sess, body):
     """보드 터미널로 가져오기: Orca·tmux 에서 도는 Codex 를 끝내고(/quit) 보드 터미널에서 같은 대화로 이어 연다(codex resume).
-    보드가 조작할 수 없는 터미널이면 그쪽에서 끝낸 뒤 다시 누르게, 꺼져 있으면 바로 이어 연다. restart: 보드 터미널 것도 다시."""
+    보드가 키를 넣을 수 없는 터미널(iTerm2 등)이면 그 codex 프로세스에 종료 신호를, 꺼져 있으면 바로 이어 연다. restart: 보드 터미널 것도 다시."""
     if codex.desktop_session(sess):
         return 409, {"error": "Codex 앱의 대화는 보드 터미널로 옮기지 않습니다 — 앱에서 이어 가 주세요"}
     tg = codex_tab(conn, sess)
@@ -1485,7 +1510,10 @@ def _codex_import(conn, sess, body):
         if sess["state"] in ("working", "waiting") or codex.busy(tg):
             return 409, {"error": "작업 중이거나 확인을 기다리는 세션입니다 — 끝난 뒤 가져와 주세요"}
         if tg.terminal.name not in ("orca", "tmux", "web"):
-            return 409, {"error": "보드가 이 터미널을 조작할 수 없습니다 — 그 터미널에서 /quit 로 끝낸 뒤 다시 눌러 주세요"}
+            ok, err = _codex_terminate(sess)
+            if not ok:
+                return 409, {"error": err}
+            return codex_resume(conn, dict(sess, state="ended"))
         tg.terminal.write(tg.handle, "/quit")
         time.sleep(0.8)
         tg.terminal.write(tg.handle, "\r")
@@ -1497,9 +1525,25 @@ def _codex_import(conn, sess, body):
                 break
         else:
             return 409, {"error": "그 터미널의 Codex 가 끝나지 않았습니다 — 터미널을 확인해 주세요"}
-    elif codex.is_running(sess) and not body.get("restart"):
-        return 409, {"error": "보드가 이 터미널을 조작할 수 없습니다 — 그 터미널에서 /quit 로 끝낸 뒤 다시 눌러 주세요"}
+    elif codex.is_running(sess):
+        # 보드가 키를 넣을 수 없는 터미널(iTerm2 등) — 그 codex 프로세스를 끝내고 이어 연다
+        if sess["state"] in ("working", "waiting"):
+            return 409, {"error": "작업 중이거나 확인을 기다리는 세션입니다 — 끝난 뒤 가져와 주세요"}
+        ok, err = _codex_terminate(sess)
+        if not ok:
+            return 409, {"error": err}
     return codex_resume(conn, dict(sess, state="ended"))
+
+
+def _codex_terminate(sess):
+    """보드 밖 터미널의 codex 를 끝낸다(훅이 적어 둔 codex pid 에 SIGTERM). (성공, 오류)"""
+    try:
+        pid = int((json.loads(sess.get("terminal") or "{}") or {}).get("codex_pid") or 0)
+    except (ValueError, TypeError, AttributeError):
+        pid = 0
+    if not pid:
+        return False, "그 Codex 프로세스를 모릅니다 — 그 터미널에서 /quit 로 끝낸 뒤 다시 눌러 주세요"
+    return terminate_agent(pid, lambda: pid in codex.running_pids()[0], "codex")
 
 
 def codex_quit(conn, sess, body):
@@ -2199,24 +2243,32 @@ class Handler(BaseHTTPRequestHandler):
             RESTARTING.discard(sid)
 
     def _import(self, conn, sid, sess, tg, cwd, body):
-        """보드 터미널로 가져오기의 본체 — 지금 터미널에서 끝내고(Orca·tmux) 보드 터미널에서 같은 세션으로 이어 연다."""
+        """보드 터미널로 가져오기의 본체 — 지금 터미널에서 끝내고(Orca·tmux 는 /exit, 그 밖의 터미널은 프로세스에 SIGTERM)
+        보드 터미널에서 같은 세션으로 이어 연다."""
         running = sid in (focus.running_sessions() or {})
         if running:
             if sess["state"] in ("working", "waiting"):
                 return self._send(409, {"error": "작업 중이거나 확인을 기다리는 세션입니다 — 끝난 뒤 가져와 주세요"})
             if not tg or tg.terminal.name not in ("orca", "tmux", "web"):
-                return self._send(409, {"error": "보드가 이 터미널을 조작할 수 없습니다 — 그 터미널에서 /exit 로 끝낸 뒤 다시 눌러 주세요"})
-            # stop_tasks: 그 세션에서 도는 백그라운드 작업(개발 서버 등)도 끄고 옮긴다 — 아니면 종료가 물을 때 취소한다.
-            # 세션 다시 시작(restart)은 확인 창에서 「백그라운드 작업은 끊깁니다」를 보고 누른 것이라 늘 끄고 다시 연다 — 아니면
-            # 백그라운드 셸(개발 서버 등)이 도는 세션은 종료가 「Background work is running」을 물어 매번 취소됐다
-            code, res = self._quit(conn, sid, {"worktree": "keep", "abort_prompt": True,
-                                               "stop_tasks": bool(body.get("stop_tasks") or body.get("restart"))})
-            if code != 200 or res.get("pending"):
-                return self._send(409 if code == 200 else code, {"error": "종료하지 못해 가져오지 않았습니다: " + (res.get("error") or res.get("message") or "")})
-            for _ in range(20):   # 프로세스 목록에서 빠질 때까지
-                if sid not in (focus.running_sessions() or {}):
-                    break
-                time.sleep(0.5)
+                # 보드가 키를 넣을 수 없는 터미널(iTerm2·터미널.app·Ghostty·VS Code …) — /exit 대신 그 Claude Code 프로세스를 끝낸다
+                # (SIGTERM: 정상 종료·종료 훅·대화 기록 그대로). 그 세션이 띄운 백그라운드 작업도 함께 끝날 수 있다
+                pid = ((focus.running_sessions() or {}).get(sid) or {}).get("pid")
+                ok, err = terminate_agent(pid, lambda: sid in (focus.running_sessions() or {}), "claude") if pid else \
+                    (False, "그 세션의 Claude Code 프로세스를 찾지 못했습니다")
+                if not ok:
+                    return self._send(409, {"error": err})
+            else:
+                # stop_tasks: 그 세션에서 도는 백그라운드 작업(개발 서버 등)도 끄고 옮긴다 — 아니면 종료가 물을 때 취소한다.
+                # 세션 다시 시작(restart)은 확인 창에서 「백그라운드 작업은 끊깁니다」를 보고 누른 것이라 늘 끄고 다시 연다 — 아니면
+                # 백그라운드 셸(개발 서버 등)이 도는 세션은 종료가 「Background work is running」을 물어 매번 취소됐다
+                code, res = self._quit(conn, sid, {"worktree": "keep", "abort_prompt": True,
+                                                   "stop_tasks": bool(body.get("stop_tasks") or body.get("restart"))})
+                if code != 200 or res.get("pending"):
+                    return self._send(409 if code == 200 else code, {"error": "종료하지 못해 가져오지 않았습니다: " + (res.get("error") or res.get("message") or "")})
+                for _ in range(20):   # 프로세스 목록에서 빠질 때까지
+                    if sid not in (focus.running_sessions() or {}):
+                        break
+                    time.sleep(0.5)
             # 바꾼 게 없는 워크트리는 Claude Code 가 종료하면서 묻지 않고 지운다 — 끝낸 「뒤」에 폴더를 다시 정한다
             cwd = resume_dir(conn, sid, cwd)
             if not cwd:

@@ -858,14 +858,12 @@ function elsewhere(s) {
   if (isCodex(s)) {   // Codex: 앱의 대화·다른 터미널은 보내면 Codex 가 그 대화에 넣어 준다(codex queue) — 가져오기 없음
     if (s.desktop) return { where: "Codex 앱", note: "보내면 앱의 그 대화로 들어갑니다", nobtn: true };
     if (s.running === false) return { where: "꺼진 세션", note: "Codex 가 돌고 있지 않습니다", btn: "⇄ 이어 열기" };
-    const movable = ["orca", "tmux"].includes(s.term_name);
-    return { where: s.term_label || "다른 터미널", note: "보드 밖에서 도는 Codex — 보내면 그 대화에 들어갑니다", nobtn: !movable };
+    return { where: s.term_label || "다른 터미널", note: "보드 밖에서 도는 Codex — 보내면 그 대화에 들어갑니다" };
   }
   if (s.bg) return { where: "백그라운드", note: "터미널 없이 돌고 있습니다" };
   if (s.running === false) return { where: "꺼진 세션", note: "어느 터미널에서도 돌고 있지 않습니다", btn: "⇄ 이어 열기" };
   const where = s.term_label || "다른 터미널";
-  return { where, note: ["orca", "tmux"].includes(s.term_name) ? "보드 터미널 밖에서 도는 세션"
-    : "보드에서 입력할 수 없는 터미널 — 그쪽에서 /exit 한 뒤 가져오기" };
+  return { where, note: "보드 터미널 밖에서 도는 세션" };
 }
 // 보드 터미널로 가져오는 중: 지금 터미널에서 끝내고 다시 여는 사이 잠깐 「종료」가 되어도 칸을 그대로 두고 표시한다.
 // 서버가 알려 주는 것(importing — 다른 탭·기기에서도) + 이 화면에서 누른 것(다시 열려 종료가 풀릴 때까지)
@@ -3116,7 +3114,7 @@ $("#colMenu").addEventListener("click", async e => {
     const live = s.state !== "ended" && s.running !== false;
     const how = !live ? "보드 터미널에서 이 대화를 이어 엽니다(codex resume)."
       : ["orca", "tmux"].includes(s.term_name) ? "지금 터미널에서 Codex 를 끝내고(/quit) 보드 터미널에서 같은 대화로 다시 엽니다(codex resume). 그 터미널 탭은 셸로 남습니다."
-      : "보드가 이 터미널을 조작할 수 없습니다 — 그 터미널에서 /quit 로 끝낸 뒤 누르면 보드 터미널에서 이어 엽니다.";
+      : "그 터미널의 Codex 를 끝내고(종료 신호) 보드 터미널에서 같은 대화로 다시 엽니다(codex resume). 그 터미널 탭은 셸로 남습니다.";
     item.outerHTML = `<div class="cm-confirm">
       <div>${busy && live ? "<b>작업 중입니다.</b> 끝난 뒤 가져와 주세요." : "보드 터미널로 가져올까요?"}<br><span class="muted">${how}</span></div>
       <div class="cm-confirm-btns"><button class="btn" data-cm="cancel">취소</button>${busy && live ? "" : `<button class="btn primary" data-cm="import-yes">가져오기</button>`}</div>
@@ -3131,7 +3129,7 @@ $("#colMenu").addEventListener("click", async e => {
     const how = !live ? "보드 터미널에서 이 세션을 이어 엽니다(claude --resume)."
       : s.bg ? "백그라운드 세션이라 끄지 않고 보드 터미널에서 붙습니다(claude attach)."
       : ["orca", "tmux"].includes(s.term_name) ? "지금 터미널에서 Claude Code 를 끝내고(워크트리는 남김) 보드 터미널에서 같은 대화로 다시 엽니다. 모델·effort·권한 모드도 그대로 넘깁니다(권한 확인 건너뛰기 모드는 빼고)."
-      : "보드가 이 터미널을 조작할 수 없습니다 — 그 터미널에서 /exit 로 끝낸 뒤 누르면 보드 터미널에서 이어 엽니다.";
+      : "그 터미널의 Claude Code 를 끝내고(종료 신호 — /exit 와 같이 대화는 그대로) 보드 터미널에서 같은 대화로 다시 엽니다. 모델·effort·권한 모드도 그대로 넘깁니다. 그 세션이 띄운 백그라운드 작업(개발 서버 등)은 끊길 수 있고, 그 터미널 탭은 셸로 남습니다.";
     item.outerHTML = `<div class="cm-confirm">
       <div>${busy && live && !s.bg ? "<b>작업 중입니다.</b> 끝난 뒤 가져와 주세요." : "보드 터미널로 가져올까요?"}<br><span class="muted">${how}</span></div>
       ${live && !s.bg && ["orca", "tmux"].includes(s.term_name) ? `<label class="cm-wt-opt"><input type="checkbox" name="cmStopTasks"> <span>그 세션에서 도는 백그라운드 작업(개발 서버 등)도 끄고 옮기기 <span class="muted">끄면 종료할 때 묻는 창에서 취소합니다</span></span></label>` : ""}

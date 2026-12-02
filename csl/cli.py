@@ -30,7 +30,7 @@
     ./argus shell <세션>             그 세션 폴더에서 보드 오른쪽 터미널 서랍에 셸 탭 열기
     ./argus quit <세션> [--force]    세션 종료 — Claude Code 를 /exit 로 닫고 터미널 탭도 닫는다(작업 중이면 --force 로 멈추고 종료)
     ./argus restart <세션>           세션 다시 시작 — 끄고 보드 터미널에서 같은 대화로 다시 연다(업데이트 반영 · 새 모델이 /model 에 보이게)
-    ./argus import <세션>            보드 터미널로 가져오기 — 다른 터미널(Orca·tmux)에서 도는 세션을 옮기거나 꺼진 세션을 이어 열기
+    ./argus import <세션>            보드 터미널로 가져오기 — 다른 터미널(Orca·tmux·iTerm2·Ghostty …)에서 도는 세션을 옮기거나 꺼진 세션을 이어 열기
     ./argus restore [--run]          컴퓨터를 끌 때 보드 터미널에서 돌던 세션 목록 · --run 이면 보드 터미널에서 이어 열기
                                     (다시 켠 뒤 보드를 처음 띄울 때 저절로 한다 — 설정 restore_after_reboot)
     ./argus archive <세션>           보드에서 숨기기(세션은 그대로) · ./argus unarchive <세션> 다시 보이기

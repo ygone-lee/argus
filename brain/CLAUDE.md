@@ -87,7 +87,7 @@
 ./argus shell <세션 ID>             그 세션 폴더(워크트리)에서 보드 오른쪽 터미널 서랍에 셸 탭 열기 — 「그 세션 폴더에서 터미널 열어 줘」. 명령은 치지 않는다(사용자가 친다)
 ./argus quit <세션 ID> [--force]    세션 종료 — Claude Code 를 /exit 로 닫고 터미널 탭도 닫기(작업 중이면 --force 로 멈추고)
 ./argus restart <세션 ID>           세션 다시 시작 — 끄고 보드 터미널에서 같은 대화로 다시 연다. Claude Code·Codex 업데이트를 반영하거나 새 모델(/model 에 없을 때)을 쓰려면. 칸·할 일은 그대로, 그 세션의 백그라운드 작업은 끊긴다. 작업 중이면 안 됨
-./argus import <세션 ID>            보드 터미널로 가져오기 — Orca·tmux 에서 도는 세션을 옮기거나, 꺼진 세션을 보드 터미널에서 이어 연다
+./argus import <세션 ID>            보드 터미널로 가져오기 — 다른 터미널(Orca·tmux·iTerm2·터미널.app·Ghostty·VS Code …)에서 도는 세션을 옮기거나, 꺼진 세션을 보드 터미널에서 이어 연다(키를 넣을 수 없는 터미널은 그 프로세스에 종료 신호 — 백그라운드 작업이 끊길 수 있다)
 ./argus restore [--run]             컴퓨터를 끌 때 보드 터미널에서 돌던 세션 목록 · --run 이면 보드 터미널에서 이어 열기 — 「껐다 켰더니 세션이 다 사라졌어」에(보드는 다시 켠 뒤 처음 뜰 때 저절로 한다)
 ./argus archive <세션 ID> · unarchive <세션 ID>   보드에서 숨기기·다시 보이기(세션은 그대로)
 ./argus new <폴더> [--model sonnet] [--effort high] [--no-worktree] '<첫 메시지>'   새 세션(기본 새 워크트리) — 첫 메시지는 뜬 뒤 보낸다
