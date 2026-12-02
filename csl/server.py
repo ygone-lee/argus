@@ -2666,6 +2666,20 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(409, {"error": "답을 받는 중에는 지울 수 없습니다"})
                 return self._send(200, {"ok": True})
         # ---------------------------------------------------------- 커넥터(csl/connectors)
+        if path == "/api/restore":
+            # 컴퓨터를 끌 때 보드 터미널에서 돌던 세션 — GET 은 목록, POST 는 보드 터미널에서 이어 열기(서버가 다시 켠 뒤 처음 뜰 때
+            # 저절로 하는 것을 지금 한 번)
+            boot = boot_time()
+            if method == "GET":
+                rows = [session_row(conn, sid) for sid in restore_candidates(conn, boot)]
+                return self._send(200, {"sessions": [{"session_id": r["session_id"], "title": r["title"], "agent": r["agent"],
+                                                      "state": r["state"]} for r in rows if r]})
+            if method == "POST":
+                why = brain_guard(conn, body, None)
+                if why:
+                    return self._send(403, {"error": why})
+                done = restore_sessions(conn, boot)
+                return self._send(200, {"restored": [{"session_id": s, "title": t, "message": m} for s, t, m in done]})
         if path == "/api/feed" and method == "GET":
             # 커넥터가 모은 항목(아직 카드로 안 만든 것). 브레인이 ./argus inbox raw 로 읽는다
             rows = conn.execute("SELECT key, instance, source, account, kind, title, author, text, link, ts FROM feed_items"
@@ -3901,6 +3915,144 @@ class Handler(BaseHTTPRequestHandler):
         return self._send(404, {"error": "not found"})
 
 
+# ---------------------------------------------------------------- 컴퓨터를 다시 켠 뒤 세션 되살리기
+# 컴퓨터를 끄면 보드 터미널(tmux)과 그 안의 Claude Code·Codex 가 모두 꺼진다. Claude 는 종료 훅에 「other」로 남아 「종료」 칸이
+# 되고 보드는 종료된 칸을 숨긴다 — 다시 켜고 보드를 띄우면 쓰던 칸이 다 사라져 있었다(12-02). 보드 터미널에서 돌던 세션을
+# 30초마다 적어 두고(ALIVE_KEY), 컴퓨터를 다시 켠 뒤 처음 뜬 서버가 그 세션들을 보드 터미널에서 같은 대화로 이어 연다.
+ALIVE_KEY = "board_alive"
+RESTORED_KEY = "restored_boot"
+PREV_KEY = "board_alive_at_boot"   # 이번 부팅 전 마지막 기록 — 서버가 뜰 때 옮겨 둔다(기록이 30초마다 덮이므로)
+ALIVE_EVERY = 30
+SHUTDOWN_BATCH = 90   # 초 — 적어 둔 목록이 없을 때(이 기능 전에 끈 경우): 마지막으로 한꺼번에 꺼진 세션들(이 간격 안)
+
+
+def boot_time():
+    """이 컴퓨터를 켠 시각(초). 모르면 0."""
+    try:
+        out = subprocess.run(["sysctl", "-n", "kern.boottime"], capture_output=True, text=True, timeout=5).stdout
+        m = re.search(r"sec = (\d+)", out)
+        return int(m.group(1)) if m else 0
+    except (OSError, subprocess.SubprocessError):
+        return 0
+
+
+def _board_alive(conn):
+    """지금 보드 터미널에서 돌고 있는 세션 ID(브레인 포함, 팀원은 빼고 — 팀원은 팀장이 다시 띄운다)."""
+    run = focus.running_sessions()
+    if run is None:
+        return None
+    out = []
+    for r in conn.execute("SELECT session_id, agent, cwd, team_agent FROM sessions WHERE state != 'ended' AND archived=0"
+                          " AND terminal LIKE '%\"web_pane\"%'").fetchall():
+        if r["team_agent"]:
+            continue
+        if r["agent"] == "codex":
+            s = session_row(conn, r["session_id"])
+            if s and codex.tab_of(s):
+                out.append(r["session_id"])
+        elif r["session_id"] in run:
+            out.append(r["session_id"])
+    return out
+
+
+def _alive_loop():
+    while True:
+        time.sleep(ALIVE_EVERY)
+        try:
+            conn = store.connect()
+            try:
+                sids = _board_alive(conn)
+                if sids is not None:
+                    with conn:
+                        store.set_setting(conn, ALIVE_KEY, {"at": store.now(), "sids": sids})
+            finally:
+                conn.close()
+        except Exception:  # noqa: BLE001 - 기록이 서버를 죽이면 안 된다
+            traceback.print_exc()
+
+
+def restore_candidates(conn, boot):
+    """컴퓨터를 끌 때 보드 터미널에서 돌고 있던 세션 ID. 적어 둔 목록이 있으면 그것, 없으면 끄기 직전에 한꺼번에 꺼진(종료 이유
+    other) Claude 세션들."""
+    prev = store.get_setting(conn, PREV_KEY, None) or {}
+    if prev.get("boot") == boot:
+        return list(prev.get("sids") or [])   # 끌 때 아무것도 안 돌았으면 빈 목록 — 예전에 꺼진 묶음을 되살리지 않는다
+    snap = store.get_setting(conn, ALIVE_KEY, None) or {}
+    if snap and float(snap.get("at") or 0) < boot:
+        return list(snap.get("sids") or [])
+    # 끄기 전 기록이 없다(이 기능이 생기기 전에 껐다) — 끄기 직전에 한꺼번에 꺼진 묶음으로 짐작한다
+    rows = conn.execute("SELECT session_id, ended_at, cwd, team_agent FROM sessions WHERE state='ended' AND state_detail='other'"
+                        " AND archived=0 AND ended_at < ? AND terminal LIKE '%\"web_pane\"%' ORDER BY ended_at DESC",
+                        (boot,)).fetchall()
+    if not rows:
+        return []
+    last = rows[0]["ended_at"]
+    return [r["session_id"] for r in rows if r["ended_at"] >= last - SHUTDOWN_BATCH
+            and not r["team_agent"]]
+
+
+def restore_sessions(conn, boot, sids=None):
+    """끄기 전 보드 터미널의 세션들을 보드 터미널에서 이어 연다. [(세션 ID, 제목, 결과 문구)]."""
+    out = []
+    running = focus.running_sessions() or {}
+    for sid in (restore_candidates(conn, boot) if sids is None else sids):
+        sess = session_row(conn, sid)
+        if not sess:
+            continue
+        title = sess.get("title") or sid[:8]
+        if sess.get("agent") == "codex":
+            if codex.tab_of(sess):
+                continue   # 이미 열려 있다
+            code, res = codex_resume(conn, sess)
+        else:
+            # 끄면서 꺼진 것만 — 사용자가 끝낸 것(/exit·보드 종료)은 되살리지 않는다
+            detail = conn.execute("SELECT state_detail FROM sessions WHERE session_id=?", (sid,)).fetchone()[0]
+            if sid in running or sess["state"] != "ended" or detail not in ("other", None):
+                continue
+            if brain.is_brain(sess["cwd"]) and brain.current(conn):
+                continue   # 브레인은 하나만 — 그사이 새로 띄웠으면 그대로
+            code, res = resume_in_board(conn, sid, sess)
+        out.append((sid, title, res.get("message") or res.get("error") or ""))
+        time.sleep(1.0)   # 한꺼번에 띄우지 않게
+    return out
+
+
+def resume_in_board(conn, sid, sess):
+    """종료된 Claude 세션을 보드 터미널 새 탭에서 같은 대화로 이어 연다(기다리지 않음). (HTTP 코드, 본문)."""
+    cwd = resume_dir(conn, sid, sess["cwd"])
+    if not cwd:
+        return 409, {"error": "세션 폴더가 없습니다: " + (sess["cwd"] or "")}
+    tg, err = focus.new_claude_terminal(cwd, extra=resume_flags(conn, sid) + "--resume " + shlex.quote(sid), terminal="web")
+    if not tg:
+        return 502, {"error": err}
+    LAUNCHED[tg.handle] = store.now()
+    with conn:
+        conn.execute("UPDATE sessions SET terminal=? WHERE session_id=?", (json.dumps(tg.terminal.remember({}, tg.handle)), sid))
+    return 200, {"ok": True, "message": "보드 터미널에서 이어 열었습니다"}
+
+
+def _restore_after_boot(fresh):
+    """서버 시작 때 한 번: 컴퓨터를 켠 뒤 처음이고(이번 부팅에 아직 안 했고) 보드 터미널이 새로 뜬 것이면 되살린다. 그다음 기록을 시작한다."""
+    conn = store.connect()
+    try:
+        boot = boot_time()
+        snap = store.get_setting(conn, ALIVE_KEY, None) or {}
+        if boot and snap and float(snap.get("at") or 0) < boot:
+            with conn:
+                store.set_setting(conn, PREV_KEY, {"boot": boot, "sids": snap.get("sids") or []})
+        if fresh and boot and store.get_setting(conn, RESTORED_KEY, 0) != boot \
+                and config.get(conn, "restore_after_reboot"):
+            with conn:
+                store.set_setting(conn, RESTORED_KEY, boot)   # 먼저 적는다 — 되살리다 서버가 다시 떠도 두 번 열지 않게
+            for sid, title, msg in restore_sessions(conn, boot):
+                print("Argus: restored %s (%s): %s" % (sid[:8], title, msg), flush=True)
+    except Exception:  # noqa: BLE001
+        traceback.print_exc()
+    finally:
+        conn.close()
+    _alive_loop()
+
+
 def _link_teams():
     """훅이 팀원 표시를 하기 전부터 있던 에이전트 팀 팀원 세션을 팀장 칸에 묶는다(서버 시작 때 한 번)."""
     conn = store.connect()
@@ -3919,6 +4071,9 @@ def main():
     # 보드를 띄운 세션의 Claude Code·터미널 변수를 버린다 — 여기서 띄우는 터미널(보드 터미널 tmux 서버 등)과 세션이 물려받지 않게
     for k in [k for k in os.environ if terminals.session_env(k)]:
         del os.environ[k]
+    # 보드 터미널(tmux 서버)이 이미 떠 있는지 — 아니면 컴퓨터를 다시 켰거나 tmux 가 꺼진 것(세션 되살리기 조건). boards.ensure 가
+    # 터미널 칸을 띄우기 전에 본다
+    fresh = not tmux_term._tmux("list-sessions", server=web_term.SERVER)
     c = store.connect()
     with c:
         boards.ensure(c)   # 세션이 아닌 보드 칸(터미널·마크다운)
@@ -3940,6 +4095,7 @@ def main():
     threading.Thread(target=_clear_loop, daemon=True).start()  # /clear 한 세션을 기본 모델로
     threading.Thread(target=_dirty_loop, daemon=True).start()  # 칸 머리 변경 보기 버튼용 커밋 안 한 변경 수
     threading.Thread(target=_recap_loop, daemon=True).start()  # 쉬는 세션에 Claude Code 가 쓴 recap 가져오기
+    threading.Thread(target=_restore_after_boot, args=(fresh,), daemon=True).start()  # 다시 켠 뒤 세션 되살리기 · 살아 있는 세션 기록
     if codex.available():
         threading.Thread(target=_codex_loop, daemon=True).start()  # OpenAI Codex 세션 모으기
     threading.Thread(target=skills.refresh_codex, daemon=True).start()  # Codex 에 설치한 스킬 사본을 저장소에 맞추기

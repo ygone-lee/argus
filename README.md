@@ -135,6 +135,12 @@ doesn't stop it. After a restart it isn't running until either of these:
 - **You start any Claude Code session.** The hooks start the board in the background.
 - **You run `~/.argus/ctl.sh open`.** It starts the board and opens it in your browser (`start` only starts it).
 
+Shutting down also closes every session in the board terminal. When the board first starts after a restart, it reopens
+the Claude Code and Codex sessions that were running in the board terminal at shutdown, each in its own conversation
+(`claude --resume`, `codex resume`), so your columns come back. The Brain comes back too. Sessions you ended yourself (`/exit`,
+"세션 종료") are not reopened. Turn it off with the "컴퓨터를 다시 켜면 세션 다시 열기" setting; `./argus restore` lists them and
+`./argus restore --run` reopens them by hand.
+
 > **Earlier versions could start the board at login. That's gone for now.** A server that macOS starts at login can't read
 > your Downloads, Desktop or Documents folders (macOS privacy protection), so finding files you drag onto the board failed.
 > Started from a terminal or from Claude Code, the board has the same access as that app. If you turned it on before,

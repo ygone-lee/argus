@@ -31,6 +31,8 @@
     ./argus quit <세션> [--force]    세션 종료 — Claude Code 를 /exit 로 닫고 터미널 탭도 닫는다(작업 중이면 --force 로 멈추고 종료)
     ./argus restart <세션>           세션 다시 시작 — 끄고 보드 터미널에서 같은 대화로 다시 연다(업데이트 반영 · 새 모델이 /model 에 보이게)
     ./argus import <세션>            보드 터미널로 가져오기 — 다른 터미널(Orca·tmux)에서 도는 세션을 옮기거나 꺼진 세션을 이어 열기
+    ./argus restore [--run]          컴퓨터를 끌 때 보드 터미널에서 돌던 세션 목록 · --run 이면 보드 터미널에서 이어 열기
+                                    (다시 켠 뒤 보드를 처음 띄울 때 저절로 한다 — 설정 restore_after_reboot)
     ./argus archive <세션>           보드에서 숨기기(세션은 그대로) · ./argus unarchive <세션> 다시 보이기
     ./argus new <폴더> [--model opus|sonnet|haiku|fable] [--effort low|medium|high|xhigh|max] [--no-worktree] [첫 메시지…]
                                     새 세션(기본: 새 워크트리·모델·effort 는 설정의 새 세션 기본값). 첫 메시지를 주면 세션이 뜬 뒤 보낸다
@@ -779,6 +781,22 @@ def cmd_restart(args, restart=True):
     _say(s, msg)
 
 
+def cmd_restore(args):
+    """컴퓨터를 끌 때 보드 터미널에서 돌던 세션 — 목록(기본) · --run 이면 보드 터미널에서 이어 열기."""
+    if "--run" not in args:
+        d = api("GET", "/api/restore")
+        rows = d.get("sessions") or []
+        print("끄기 전 보드 터미널에서 돌던 세션 %d개 (./argus restore --run 으로 이어 열기)" % len(rows))
+        for r in rows:
+            print("- %s (%s) · %s · %s" % (r.get("title") or "(제목 없음)", r["session_id"][:8], r.get("agent") or "claude", r.get("state")))
+        return
+    d = api("POST", "/api/restore", {"from": ME()}, timeout=180)
+    rows = d.get("restored") or []
+    print("이어 연 세션 %d개" % len(rows))
+    for r in rows:
+        print("- %s (%s) — %s" % (r.get("title") or "(제목 없음)", r["session_id"][:8], r.get("message") or ""))
+
+
 def cmd_archive(args, archived=True):
     if not args:
         sys.exit("사용법: ./argus %s <ID앞자리|제목 일부>" % ("archive" if archived else "unarchive"))
@@ -1159,7 +1177,7 @@ def main():
     args = sys.argv[1:]
     cmds = {"sessions": cmd_sessions, "usage": cmd_usage, "session": cmd_session, "search": cmd_search, "timeline": cmd_timeline, "turn": cmd_turn, "inbox": cmd_inbox, "calendar": cmd_calendar,
             "send": cmd_send, "remote": cmd_remote, "shell": cmd_shell, "notes": cmd_notes, "events": cmd_events, "git": cmd_git,
-            "quit": cmd_quit, "restart": cmd_restart, "import": lambda a: cmd_restart(a, False), "archive": cmd_archive, "unarchive": lambda a: cmd_archive(a, False), "new": cmd_new, "note": cmd_note,
+            "quit": cmd_quit, "restart": cmd_restart, "import": lambda a: cmd_restart(a, False), "restore": cmd_restore, "archive": cmd_archive, "unarchive": lambda a: cmd_archive(a, False), "new": cmd_new, "note": cmd_note,
             "pin": cmd_pin, "unpin": lambda a: cmd_pin(a, False), "rename": cmd_rename, "stop": cmd_stop, "model": cmd_model,
             "perm": cmd_perm, "rewind": cmd_rewind, "ask": cmd_ask, "answer": cmd_answer, "focus": cmd_focus,
             "switch": lambda a: cmd_branch(a, "switch"), "attach": lambda a: cmd_branch(a, "attach"),

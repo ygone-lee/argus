@@ -38,7 +38,7 @@ ALLOW = ["Read", "Grep", "Glob", "Edit(./inbox/**)", "Write(./inbox/**)",
          "mcp__claude_ai_Slack__slack_read_user_profile"]
 # 브레인 폴더 설정의 「./argus 전체 허용」을 넘어서는 차단 — 세션을 움직이거나 바꾸는 명령, 카드 위임
 DENY = ["Bash(./argus %s:*)" % c for c in (
-    "send", "remote", "quit", "archive", "unarchive", "new", "pin", "unpin", "rename", "stop", "model", "perm", "rewind",
+    "send", "remote", "quit", "restore", "archive", "unarchive", "new", "pin", "unpin", "rename", "stop", "model", "perm", "rewind",
     "answer", "focus", "switch", "attach", "close-branch", "agents", "settings", "open", "note", "inbox delegate")] + [
     "WebFetch", "NotebookEdit", "mcp__claude_ai_Slack__slack_send_message", "mcp__claude_ai_Slack__slack_send_message_draft",
     "mcp__claude_ai_Slack__slack_schedule_message", "mcp__claude_ai_Slack__slack_add_reaction"]

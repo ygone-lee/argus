@@ -33,6 +33,9 @@ SCHEMA = [
      "끄면 비우기 전 모델을 그대로 씁니다. 그 터미널에 쳐 둔 글이 있으면 건드리지 않습니다."),
     ("board_ai_model", "보드", "마크다운 보드 AI 모델", "choice", "sonnet", MODELS,
      "마크다운 칸의 AI 대화창에서 문서를 고칠 때 쓰는 모델. 보낼 때마다 claude -p 를 한 번 돌리고, 그때마다 사용량이 듭니다."),
+    ("restore_after_reboot", "보드", "컴퓨터를 다시 켜면 세션 다시 열기", "bool", True, None,
+     "컴퓨터를 끌 때 보드 터미널에서 돌던 Claude Code·Codex 세션을, 다시 켜고 보드를 처음 띄울 때 보드 터미널에서 같은 대화로 "
+     "이어 엽니다(브레인 포함). 직접 끝낸 세션(/exit·세션 종료)은 열지 않습니다."),
     ("auto_remote", "보드", "보낸 세션에 리모트 컨트롤 자동으로 켜기", "bool", False, None,
      "보드에서 대화를 보낸 세션의 리모트 컨트롤(claude.ai/code·모바일 앱)이 꺼져 있으면 켭니다."),
     ("codex_enabled", "보드", "Codex 세션도 모으기", "bool", True, None,
