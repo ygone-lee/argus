@@ -1867,9 +1867,11 @@ def list_state(conn, days, show_archived):
             # 원격(Remote Control): 실행 목록이 알려 주는 지금 연결된 원격 세션 — 훅 기록(환경 변수)보다 정확하다(자동 연결도 보인다)
             if running is not None:
                 s["remote"] = (running.get(s["session_id"]) or {}).get("bridge") or None
-        # 이 세션 아래에서 도는 서버가 연 포트(개발 서버 등) — 칸 머리 칩. 보드 터미널이면 그 창 아래, 아니면 Claude 프로세스 아래
+        # 이 세션 아래에서 도는 서버가 연 포트(개발 서버 등) — 칸 머리 칩. 보드 터미널이면 그 창 아래, 아니면 Claude 프로세스 아래,
+        # 그리고 따로 떨어져 도는 서버(tmux -d·Codex 백그라운드 서버가 실행한 명령 등)는 환경 변수의 세션 ID로
         s["ports"] = ports.of_session(pane=tmux_term._pane(handle) if s["term_web"] else None,
-                                      pid=None if cx else ((running or {}).get(s["session_id"]) or {}).get("pid")) \
+                                      pid=None if cx else ((running or {}).get(s["session_id"]) or {}).get("pid"),
+                                      sid=s["session_id"]) \
             if s["state"] != "ended" else []
         s.pop("terminal", None)
         if cx:
