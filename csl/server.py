@@ -2807,10 +2807,15 @@ class Handler(BaseHTTPRequestHandler):
                                 (query.get("project") or [""])[0] or None, before, limit, since)
             return self._send(200, {"items": items})
         if path == "/api/events/seen-all" and method == "POST":
-            # 활동의 「모두 읽음」: 안 본 활동이 있는 세션을 모두 본 것으로(보드의 「새 응답」 표시도 함께 풀린다)
+            # 활동의 「모두 읽음」: 안 본 활동이 있는 세션을 모두 본 것으로(보드의 「새 응답」 표시도 함께 풀린다).
+            # 안 본 것만 고친다 — 「본 시각이 지금보다 앞」인 세션을 다 고치면 모든 세션이 걸려 개수가 전체 세션 수로 나왔다
             t = store.now()
-            q = "UPDATE sessions SET last_seen_at=? WHERE COALESCE(last_seen_at, 0) < ?"
-            args = [t, t]
+            q = ("UPDATE sessions SET last_seen_at=? WHERE"
+                 " (EXISTS (SELECT 1 FROM events e WHERE e.session_id = sessions.session_id"
+                 " AND e.at > COALESCE(sessions.last_seen_at, 0) AND e.kind IN ('response','waiting','question','error'))"
+                 " OR EXISTS (SELECT 1 FROM turns u WHERE u.session_id = sessions.session_id"
+                 " AND u.response_at > COALESCE(sessions.last_seen_at, 0)))")
+            args = [t]
             if body.get("project"):
                 q += " AND COALESCE(project_root, cwd) = ?"
                 args.append(body["project"])
