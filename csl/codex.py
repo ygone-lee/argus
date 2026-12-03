@@ -30,7 +30,7 @@ HOOKS_PATH = os.path.join(HOME, "hooks.json")
 FIRST_SYNC_DAYS = 30
 # 이만큼 아무 일이 없던 스레드는 「종료」로 둔다(데스크톱 앱 스레드는 끝이 없어 칸이 계속 쌓인다). 새 턴이 오면 다시 살아난다
 STALE_SECS = 12 * 3600
-# 보드에서 고를 수 있는 Codex 모델·추론 단계(-m · -c model_reasoning_effort=…). 모델 목록은 Codex 의 models_cache 에서 읽는다
+# 보드에서 고를 수 있는 Codex 모델·추론 단계(-m · 추론 단계는 뜬 뒤 /model 로). 모델 목록은 Codex 의 models_cache 에서 읽는다
 EFFORTS = ("low", "medium", "high", "xhigh", "max", "ultra")
 AGENT = "codex"
 
@@ -595,14 +595,13 @@ def _perm_of(approval, sandbox, reviewer, collab=None):
 _CFG_CACHE = {}
 
 
-def _config_perm(cwd):
-    """첫 요청 전(기록이 아직 없을 때) — config.toml 의 기본값(approval_policy·sandbox_mode·approvals_reviewer)과
-    그 폴더의 신뢰(untrusted 면 읽기 전용)로 본 권한 상태."""
+def _config():
+    """~/.codex/config.toml 내용(바뀌면 다시 읽는다). 없거나 못 읽으면 {}."""
     path = os.path.join(HOME, "config.toml")
     try:
         mt = os.path.getmtime(path)
     except OSError:
-        return "default"
+        return {}
     hit = _CFG_CACHE.get(path)
     if not hit or hit[0] != mt:
         try:
@@ -612,7 +611,15 @@ def _config_perm(cwd):
         except Exception:  # noqa: BLE001 - 못 읽으면 Codex 기본값
             hit = (mt, {})
         _CFG_CACHE[path] = hit
-    cfg = hit[1]
+    return hit[1]
+
+
+def _config_perm(cwd):
+    """첫 요청 전(기록이 아직 없을 때) — config.toml 의 기본값(approval_policy·sandbox_mode·approvals_reviewer)과
+    그 폴더의 신뢰(untrusted 면 읽기 전용)로 본 권한 상태."""
+    if not os.path.exists(os.path.join(HOME, "config.toml")):
+        return "default"
+    cfg = _config()
     sandbox = cfg.get("sandbox_mode") or "workspace-write"
     trust = None
     projects = cfg.get("projects") or {}
@@ -689,17 +696,29 @@ def perm_mode(path, cwd=None, sid=None):
 
 
 # 권한 상태 → codex 실행 옵션(/permissions 창의 네 가지와 같은 조합). Full Access 를 실행 옵션으로 주면 창에서 고를 때의
-# 「Enable full access?」 확인 없이 그 권한으로 뜬다. plan·모르는 값·""(Codex 설정대로)은 옵션 없음
+# 「Enable full access?」 확인 없이 그 권한으로 뜬다. plan·모르는 값·""(Codex 설정대로)은 옵션 없음.
+# -a·-s 만 쓴다: -c(설정 덮어쓰기)·--approve-for-me 를 주면 Codex 가 공용 백그라운드 서버(app-server 데몬)에 붙지 않고 따로
+# 서버를 띄워 원격 제어(/rc)를 켤 수 없다. 승인 검토자(approvals_reviewer)는 뜬 뒤 /permissions 로 맞춘다(perm_after_launch)
 _PERM_ARGS = {
     "bypassPermissions": ["-a", "never", "-s", "danger-full-access"],
-    "auto": ["-a", "on-request", "-s", "workspace-write", "-c", 'approvals_reviewer="auto_review"'],
-    "default": ["-a", "on-request", "-s", "workspace-write", "-c", 'approvals_reviewer="user"'],
-    "readonly": ["-a", "on-request", "-s", "read-only", "-c", 'approvals_reviewer="user"'],
+    "auto": ["-a", "on-request", "-s", "workspace-write"],
+    "default": ["-a", "on-request", "-s", "workspace-write"],
+    "readonly": ["-a", "on-request", "-s", "read-only"],
 }
 
 
 def perm_args(mode):
     return list(_PERM_ARGS.get(mode or "", []))
+
+
+def perm_after_launch(mode):
+    """실행 옵션(-a·-s)만으로는 맞출 수 없어 뜬 뒤 /permissions 로 골라야 하는 권한 상태, 아니면 None.
+    Auto(자동 검토)는 늘, Default·Read Only 는 config.toml 의 approvals_reviewer 가 user 가 아닐 때(그 검토자가 얹혀 Auto 가 된다)."""
+    if mode == "auto":
+        return mode
+    if mode in ("default", "readonly") and (_config().get("approvals_reviewer") or "user") != "user":
+        return mode
+    return None
 
 
 def set_perm(tg, mode, sid=None):

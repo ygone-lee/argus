@@ -1301,9 +1301,12 @@ def codex_interrupt(conn, sess):
                  "message": "중단했습니다" if stopped else "중단 키를 보냈습니다 — 지금 단계가 정리되는 대로 멈춥니다"}
 
 
-def codex_launch(conn, cwd, model=None, effort=None, resume=None, prompt=None, perm=None):
+def codex_launch(conn, cwd, model=None, effort=None, resume=None, prompt=None, perm=None, wait=0):
     """보드 터미널에 codex 를 띄운다(resume: 그 스레드를 이어 열기). (Target, 오류).
-    perm: 권한 상태(codex.perm_args) — None 이면 설정의 「새 Codex 세션 기본 권한」."""
+    perm: 권한 상태(codex.perm_args) — None 이면 설정의 「새 Codex 세션 기본 권한」.
+    추론 단계·자동 검토(Auto)는 실행 옵션(-c 등)으로 주면 Codex 가 공용 백그라운드 서버에 붙지 않아 원격 제어(/rc)가 꺼지므로
+    뜬 뒤 /model·/permissions 로 맞춘다(_codex_setup). wait 초: 그동안은 맞추기를 기다렸다 돌려준다(이어 보낼 글이 선택 창에
+    들어가지 않게). 맞추는 동안 첫 요청은 뒤로 미룬다."""
     b = codex.binary()
     if not b:
         return None, "codex 명령을 찾지 못했습니다 — Codex CLI 를 설치해 주세요(npm i -g @openai/codex 등)"
@@ -1320,14 +1323,15 @@ def codex_launch(conn, cwd, model=None, effort=None, resume=None, prompt=None, p
         if not re.fullmatch(r"[\w.\-\[\]]{1,64}", model):
             return None, "모르는 모델입니다"
         cmd += " -m " + shlex.quote(model)
-    if effort:
-        if effort not in codex.EFFORTS:
-            return None, "모르는 추론 단계입니다"
-        cmd += " -c " + shlex.quote('model_reasoning_effort="%s"' % effort)
-    pa = codex.perm_args(config.get(conn, "codex_default_perm") if perm is None else perm)
+    if effort and effort not in codex.EFFORTS:
+        return None, "모르는 추론 단계입니다"
+    mode = config.get(conn, "codex_default_perm") if perm is None else perm
+    pa = codex.perm_args(mode)
     if pa:
         cmd += " " + " ".join(shlex.quote(a) for a in pa)
-    if prompt:   # 첫 요청 — Codex 는 첫 요청이 와야 대화 기록(스레드)을 만든다. 탭은 셸 자동완성이 되니 공백으로
+    later_perm = codex.perm_after_launch(mode)
+    setup = bool(effort or later_perm)
+    if prompt and not setup:   # 첫 요청 — Codex 는 첫 요청이 와야 대화 기록(스레드)을 만든다. 탭은 셸 자동완성이 되니 공백으로
         cmd += " -- " + shlex.quote(prompt.replace("\t", "    "))
     cmd += " && exit"   # 정상 종료(/quit)하면 셸도 끝낸다 — 빈 탭은 서버가 닫는다
     handle, err = t.create(cwd, os.path.basename(cwd) or cwd, cmd)
@@ -1336,11 +1340,42 @@ def codex_launch(conn, cwd, model=None, effort=None, resume=None, prompt=None, p
     tg = terminals.Target(t, handle)
     LAUNCHED[handle] = store.now()
     codex.LAUNCHES[handle] = {"cwd": cwd, "at": store.now(), "resume": resume, "terminal": t.remember({}, handle)}
-    if not resume and not prompt:
-        # 첫 요청 없이 띄웠다 — Codex 는 첫 요청 전엔 기록도 훅도 없어 칸이 생기지 않는다. 입력창이 뜨면 세션 ID 를 읽어
-        # 빈 칸을 바로 만든다(보드 칸 입력창에서 첫 요청을 보내면 같은 ID 의 대화가 된다)
-        threading.Thread(target=_codex_claim, args=(tg, cwd), daemon=True).start()
+    # 첫 요청 없이 띄웠다 — Codex 는 첫 요청 전엔 기록도 훅도 없어 칸이 생기지 않는다. 입력창이 뜨면 세션 ID 를 읽어
+    # 빈 칸을 바로 만든다(보드 칸 입력창에서 첫 요청을 보내면 같은 ID 의 대화가 된다)
+    claim = not resume and not prompt
+    if setup or claim:
+        job = (tg, cwd, effort, later_perm, prompt if setup else None, claim)
+        if not (wait and _codex_setup(*job, timeout=wait)):
+            threading.Thread(target=_codex_setup, args=job, daemon=True).start()
     return tg, None
+
+
+def _codex_setup(tg, cwd, effort=None, perm=None, prompt=None, claim=False, timeout=90):
+    """막 띄운 codex 의 입력창이 뜨면 추론 단계(/model)·권한(/permissions)을 맞추고, 미뤄 둔 첫 요청을 보내고, 필요하면 빈 칸을
+    만든다. 입력창이 timeout 안에 안 뜨거나(신뢰 창 등은 사람이 고른다) 탭이 닫혔으면 아무것도 하지 않고 False."""
+    end = time.time() + timeout
+    while time.time() < end and not codex.ready(tg):
+        if tg.terminal.exited(tg.handle) is not False:
+            return False
+        time.sleep(0.5)
+    if not codex.ready(tg):
+        return False
+    with focus.hold(tg):   # 맞추는 동안 보드의 보내기가 선택 창에 끼어들지 않게
+        if effort and codex.footer(tg)[1] != effort:
+            ok, msg = codex.set_model_effort(tg, None, effort)
+            if not ok:
+                sys.stderr.write("codex 추론 단계를 맞추지 못함(%s): %s" % (tg.handle, msg) + "\n")
+        if perm:
+            ok, msg = codex.set_perm(tg, perm)
+            if not ok:
+                sys.stderr.write("codex 권한을 맞추지 못함(%s): %s" % (tg.handle, msg) + "\n")
+        if prompt:
+            ok, msg = codex.paste(tg, prompt)
+            if not ok:
+                sys.stderr.write("codex 첫 요청을 보내지 못함(%s): %s" % (tg.handle, msg) + "\n")
+        if claim:
+            _codex_claim(tg, cwd)
+    return True
 
 
 def _codex_claim(tg, cwd):
@@ -1445,7 +1480,7 @@ def codex_resume(conn, sess):
     if not os.path.isdir(cwd):
         return 409, {"error": "세션 폴더가 없습니다: " + cwd}
     # 다시 열 때는 그 세션이 쓰던 권한으로(옵션이 없으면 Codex 설정 기본값으로 떠서 Full Access 등이 풀린다)
-    tg, err = codex_launch(conn, cwd, resume=sid,
+    tg, err = codex_launch(conn, cwd, resume=sid, wait=25,
                            perm=codex.perm_mode((conn.execute("SELECT transcript_path FROM sessions WHERE session_id=?",
                                                               (sid,)).fetchone() or [None])[0], cwd, sid) or None)
     if not tg:
