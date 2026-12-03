@@ -902,11 +902,33 @@ def _pid_terminal(pid):
     return info
 
 
-def tui_for(conn, sid, cwd):
+def _known_tty(old):
+    """이미 적힌 터미널 정보의 tty — 없으면 그 탭(보드 터미널·tmux 창)의 tty. 모르면 None."""
+    if old.get("tty"):
+        return old["tty"]
+    from csl.terminals import web as web_term
+    from csl.terminals.tmux import _tmux
+    sock = (old.get("tmux") or "").split(",")[0]
+    pane, server = ((old.get("web_pane"), web_term.SERVER) if old.get("web_pane")
+                    else (old.get("tmux_pane"), ["-S", sock] if sock else None))
+    if not pane:
+        return None
+    r = _tmux("display-message", "-p", "-t", pane, "#{pane_tty}", server=server)
+    return (r.stdout.strip() if r else "") or None
+
+
+def tui_for(conn, sid, cwd, old=None):
     """공유 데몬이 부른 훅에서: 그 세션을 보여 주는 codex 화면 프로세스 (pid, tty) 또는 (None, None).
-    `codex resume <id>` 면 인자로, 아니면 같은 폴더에서 도는 것 중 다른 세션이 쓰지 않는 가장 최근 것(없으면 잡힌 것이라도)."""
+    `codex resume <id>` 면 인자로, 이미 아는 화면(old: 보드가 띄울 때 적은 탭·전에 찾은 화면)이 살아 있으면 그것,
+    아니면 같은 폴더에서 도는 것 중 다른 세션이 쓰지 않는 가장 최근 것(없으면 잡힌 것이라도)."""
     tuis = _tuis()
     hit = [t for t in tuis if sid in t[2]]
+    if hit:
+        return hit[0][0], hit[0][1]
+    # 같은 폴더에 codex 화면이 여럿이면 「가장 최근 것」이 다른 탭일 수 있다 — 아는 화면에서 옮겨 가지 않게
+    old = old or {}
+    tty = _known_tty(old)
+    hit = [t for t in tuis if (old.get("codex_pid") and t[0] == old["codex_pid"]) or (tty and t[1] == tty)]
     if hit:
         return hit[0][0], hit[0][1]
     cwds = _cwds({t[0] for t in tuis})
@@ -1826,11 +1848,13 @@ def _record_terminal(conn, sid, known, cwd=None):
     if pid and " app-server" in (path or "") and ".app/" not in path.split()[0]:
         # 공유 데몬(codex app-server)이 부른 훅 — 환경 변수·tty 는 데몬을 처음 띄운 다른 터미널 것이다.
         # 이 세션을 보여 주는 codex 화면 프로세스를 찾아 그 프로세스의 터미널을 적는다. 못 찾으면 아는 것을 그대로 둔다
-        tpid, tty = tui_for(conn, sid, cwd)
+        tpid, tty = tui_for(conn, sid, cwd, old)
         if not tpid:
             return
         info = _pid_terminal(tpid)
         info.update(tty=tty, codex_pid=tpid)
+        if (old.get("web_pane") or old.get("tmux_pane")) and not info.get("backend") and _known_tty(dict(old, tty=None)) == tty:
+            info = dict(old, tty=tty, codex_pid=tpid)   # 아는 탭(보드 터미널·tmux 창) 그대로 — 탭 정보를 남긴다
         conn.execute("UPDATE sessions SET terminal=? WHERE session_id=?", (json.dumps(info), sid))
         _detach_others(conn, sid, info)
         return
