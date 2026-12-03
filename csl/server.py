@@ -2059,7 +2059,7 @@ class Handler(BaseHTTPRequestHandler):
         dev = getattr(self, "_dev", None)
         if dev and code >= 400 and isinstance(body, dict):   # 개발용: 보내기 실패를 .dev/ 에 남긴다(devlog — .dev/ 가 있을 때만)
             self._dev = None
-            name = devlog.record("send", dev["sess"], error=body.get("error"), text=dev["text"], status=code)
+            name = devlog.record(dev.get("kind") or "send", dev["sess"], error=body.get("error"), text=dev["text"], status=code)
             if name:
                 body = dict(body, devlog=name)
         self._sent_code = code   # 다른 경로를 불러 응답을 대신 보낸 뒤(예: 권한 → 다시 시작) 성공했는지 보려고
@@ -2998,6 +2998,10 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(400, {"error": "「%s」는 하나만 고를 수 있습니다" % q.get("header", "")})
                 if len(other) > 2000:
                     return self._send(400, {"error": "직접 입력이 너무 깁니다"})
+            if devlog.enabled():   # 개발용: 답하기 실패도 .dev/send-failures/ 에(-answer.json)
+                devlog.start()
+                self._dev = {"sess": sess, "kind": "answer", "text": json.dumps({"questions": questions, "answers": answers},
+                                                                              ensure_ascii=False)}
             handle, err = terminal_target(conn, sess)
             if not handle:
                 return self._send(409, {"error": err})
