@@ -1059,7 +1059,7 @@ EFFORT_LABELS = {"minimal": "Minimal", "low": "Low", "medium": "Medium", "high":
                  "max": "Max", "ultra": "Ultra"}
 CHOOSE_EFFORTS = ("low", "medium", "high", "xhigh", "max", "ultra")   # 보드 메뉴에 보일 단계(모델이 지원하는 것만 고를 수 있다)
 _ROW = re.compile(r"^\s*(›)?\s*(\d+)\.\s+(.+?)(?:\s{2,}|$)")
-_FOOT = re.compile(r"^\s{2}(\S.*?) (minimal|low|medium|high|xhigh|extra high|max|ultra)(?: · |$)", re.I)
+_FOOT = re.compile(r"^\s{2}(\S.*?) (minimal|low|medium|high|xhigh|extra high|max|ultra)(?: (?:ultra)?fast)?(?: · |$)", re.I)   # fast: 빠른 모드
 
 
 def _rows(tg):
