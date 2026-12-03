@@ -1312,6 +1312,7 @@ def set_permission_mode(t, target):
 #   검토 화면  「Review your answers」 → 1(Submit answers)
 _ASK_ROW = re.compile(r"^(❯)?\s*(\d+)\.\s+(?:\[(.)\]\s+)?(.*?)\s*$")
 _ASK_SUBMIT = re.compile(r"^(❯)?\s+Submit\s*$")
+_REVIEW_ROW = re.compile(r"^(❯)?\s*\d+\.\s+(Submit answers|Cancel)\s*$")   # 검토 화면의 제출·취소 줄
 _ask_lock = threading.Lock()
 
 
@@ -1329,7 +1330,10 @@ def _ask_view(lines):
     """질문 창 화면 해석. {'kind': 'question'|'review', ...} 또는 None(창이 없음)."""
     # v2.1.316 은 질문 글 앞에 세로줄(「│ 질문…」)을 그린다 — 떼고 읽는다(그대로 두면 질문 글이 달라 「창이 안 보인다」로 멈췄다)
     lines = [re.sub(r"^\s*│\s?", "", ln.replace("\xa0", " ")).rstrip() for ln in lines]
-    if not any("Enter to select" in ln or "Ready to submit your answers" in ln for ln in lines[-25:]):
+    # 검토 화면은 v2.1.334 부터 아래의 「Ready to submit your answers?」 줄 없이 제출·취소 줄로 끝난다(그 줄만 보다가 검토 화면을
+    # 못 알아봐 「검토 화면이 나오지 않았습니다」로 멈췄다)
+    review = any(ln.strip() == "Review your answers" for ln in lines) and any(_REVIEW_ROW.match(ln) for ln in lines[-25:])
+    if not review and not any("Enter to select" in ln or "Ready to submit your answers" in ln for ln in lines[-25:]):
         return None
     top = None
     for i in range(len(lines) - 1, -1, -1):
@@ -1345,7 +1349,7 @@ def _ask_view(lines):
         answers, cur, in_answer = [], None, False
         for ln in body[body.index(next(ln for ln in body if ln.strip())) + 1:]:
             s = ln.strip()
-            if s.startswith("Ready to submit"):
+            if s.startswith("Ready to submit") or _REVIEW_ROW.match(ln):
                 break
             if s.startswith("●"):
                 cur, in_answer = [s[1:].strip(), ""], False
