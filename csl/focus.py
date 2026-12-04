@@ -1536,6 +1536,15 @@ def _answer_ask(t, questions, answers):
             time.sleep(0.3)
             if is_q(0)(_ask_view(_screen(t))):
                 break
+    # 앞 질문을 터미널에서 이미 답해(또는 앞선 시도가 멈춰) 창이 k번째 질문에 가 있는 경우: ← 로 첫 질문까지 돌아가 처음부터 고른다
+    # (첫 질문만 찾다가 「질문 창이 보이지 않습니다」로 멈췄다)
+    elif cur and cur["kind"] == "question" and not is_q(0)(cur):
+        k = next((k for k in range(1, len(questions)) if is_q(k)(cur)), 0)
+        for _ in range(k):
+            _raw(t, LEFT)
+            time.sleep(0.3)
+            if is_q(0)(_ask_view(_screen(t))):
+                break
     if not view(is_q(0)) or not is_q(0)(_ask_view(_screen(t))):
         return stop("질문 창이 터미널에 보이지 않습니다")
     for i, q in enumerate(questions):
