@@ -7792,7 +7792,7 @@ THEME_MQ.addEventListener("change", applyTheme);   // 시스템 설정을 따를
 $("#themeSel").value = themePref();
 $("#themeSel").addEventListener("change", e => setTheme(e.target.value));
 applyTheme();
-if (location.hash) history.replaceState(null, "", location.pathname);   // 예전 주소(#/s/…) 정리
+if (/^#\//.test(location.hash)) history.replaceState(null, "", location.pathname);   // 예전 주소(#/s/…) 정리 — #inbox·#activity 는 보기 주소라 둔다
 (async () => {
   await poll();
   let polling = false;
@@ -7806,10 +7806,19 @@ if (location.hash) history.replaceState(null, "", location.pathname);   // 예�
 
 
 // ------------------------------------------------------------------ 보기 전환(세션 · 인박스 칸반 · 활동)
+// 보기마다 주소: 세션 / · 인박스 /#inbox · 활동 /#activity — 브라우저 뒤로·앞으로로 보기를 오가고, 새로고침해도 그 보기(탭마다 따로)
 S.view = "board";
-function setView(v) {
+const VIEW_HASH = { board: "", inbox: "#inbox", activity: "#activity" };
+const viewUrl = v => location.pathname + location.search + VIEW_HASH[v];
+function viewOfHash() {   // 주소의 보기 — 보기 주소가 아니면(빈 해시·다른 #) null
+  const h = location.hash.slice(1);
+  return h === "inbox" || h === "activity" || h === "board" ? h : null;
+}
+// opts.history === false: 처음 열 때·뒤로가기로 바뀔 때 — 기록을 쌓지 않는다(쌓으면 같은 보기가 두 번씩 쌓여 뒤로가 한 번에 안 간다)
+function setView(v, opts = {}) {
   if (!["board", "inbox", "activity"].includes(v)) v = "board";
   if (v !== "activity") S.act.hold = null;   // 다른 보기로 가면 붙잡아 둔 활동 행을 놓는다
+  if (opts.history !== false && v !== S.view) history.pushState({ view: v }, "", viewUrl(v));
   S.view = v;
   save("csl.view", v);
   document.body.classList.remove("view-board", "view-inbox", "view-activity");
@@ -7821,6 +7830,10 @@ function setView(v) {
   if (v === "activity") loadActivity(true);
   if (v === "inbox") { openInboxView(); loadKanban(true).then(markInboxSeen); }
 }
+window.addEventListener("popstate", e => {
+  const v = (e.state && e.state.view) || viewOfHash();
+  if (v && v !== S.view) setView(v, { history: false });   // 보기와 상관없는 #(문서 안 링크 등)은 그대로 둔다
+});
 $("#views").addEventListener("click", e => {
   const b = e.target.closest(".view-tab");
   if (b) setView(b.dataset.view);
@@ -8792,7 +8805,9 @@ document.addEventListener("keyup", e => {
   else SHIFT2.at = now;
 }, true);
 
-setView(load("csl.view", "board"));   // 맨 끝에서 — 칸반·활동 코드가 모두 정의된 뒤
+// 맨 끝에서 — 칸반·활동 코드가 모두 정의된 뒤. 주소의 보기가 먼저, 없으면 마지막에 본 보기. 지금 기록 항목에 그 보기를 적어 둔다
+setView(viewOfHash() || load("csl.view", "board"), { history: false });
+history.replaceState({ view: S.view }, "", viewUrl(S.view));
 setBoardMode(S.boardMode);
 
 // ------------------------------------------------------------------ 보드 칸(세션이 아닌 칸): ⌨ 터미널 · 📝 마크다운 문서
