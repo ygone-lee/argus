@@ -108,6 +108,8 @@
 ./argus focus <세션 ID>             그 세션 터미널 탭을 앞으로
 ./argus switch|attach|close-branch <세션 ID>   갈래 전환 · 백그라운드 세션을 탭으로 열기 · 갈래 닫기
 ./argus diff <세션 ID> [줄 수]      그 세션 폴더의 커밋 안 한 변경
+./argus log <세션 ID> [head] [-n 개수]   커밋 그래프 — 모든 브랜치(head 면 HEAD 에서 닿는 것만)의 커밋. @ 지금 HEAD · M 병합(부모 둘) · [브랜치·태그]. 보드의 변경 보기 「커밋 그래프」 탭과 같은 데이터
+./argus log <세션 ID> <sha> [줄 수]   커밋 하나의 메시지·부모·diff(병합 커밋은 첫 부모와 비교)
 ./argus tasks <세션 ID> [번호]      그 세션이 띄운 백그라운드 작업(서브에이전트·명령) · 번호면 무엇을 하는지
 ./argus agents [stop|attach|rm <ID>]   백그라운드 세션(claude agents) 목록 · 멈추기 · 열기 · 기록 지우기
 ./argus daily [오늘|어제|YYYY-MM-DD] [--run]   하루 정리 보기 · 만들기

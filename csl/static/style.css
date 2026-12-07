@@ -1819,11 +1819,49 @@ select {
 .help .dv-tbl td.dv-ln { padding: 0 8px 0 4px; white-space: nowrap; }
 .help .dv-tbl td.dv-code { padding: 0 10px 0 4px; white-space: pre-wrap; }
 .help .dv-tbl .dv-hunk td { padding: 3px 12px; white-space: nowrap; }
+/* 커밋 그래프(변경 보기의 세 번째 탭) */
+.dv-body.log { grid-template-columns: minmax(360px, 44%) minmax(0, 1fr); }
+.gl-side { padding: 0 0 16px; display: flex; flex-direction: column; }
+.gl-tools { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 8px; padding: 8px 10px; background: var(--surface-2); border-bottom: 1px solid var(--border); }
+.gl-keys { font-size: calc(11px * var(--fs, 1)); margin-left: auto; white-space: nowrap; }
+.gl-row { display: flex; align-items: center; gap: 4px; width: 100%; border: 0; background: transparent; text-align: left; padding: 0 8px 0 2px; cursor: pointer; color: var(--text); font: inherit; overflow: hidden; }
+.gl-row:hover { background: var(--surface-hover); }
+.gl-row.on { background: color-mix(in srgb, var(--accent) 14%, transparent); box-shadow: inset 2px 0 0 var(--accent); }
+.gl-g { flex: none; display: block; }
+.gl-g path { fill: none; stroke-width: 2; stroke-linecap: round; }
+.gl-subj { flex: 1; min-width: 0; display: flex; align-items: center; gap: 4px; overflow: hidden; white-space: nowrap; font-size: calc(12.5px * var(--fs, 1)); }
+.gl-s { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.gl-row.head .gl-s { font-weight: 650; }
+.gl-when { flex: none; font-size: calc(11px * var(--fs, 1)); color: var(--text-3); font-variant-numeric: tabular-nums; }
+.gl-ref { flex: none; display: inline-flex; align-items: center; gap: 2px; padding: 0 6px; border-radius: 9px; font-size: calc(10.5px * var(--fs, 1)); line-height: 1.6; font-weight: 650;
+  border: 1px solid var(--border); background: var(--surface); color: var(--text-2); max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gl-ref.cur { background: var(--accent-fill); border-color: transparent; color: #fff; }
+.gl-ref.local { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); color: var(--accent); }
+.gl-ref.remote { border-style: dashed; color: var(--text-3); }
+.gl-ref.tag { border-color: color-mix(in srgb, #c88a1e 55%, var(--border)); color: #b07714; }
+.gl-ref.head { background: var(--alert); border-color: transparent; color: #fff; }
+.gl-sync { opacity: .75; font-weight: 400; }
+.gl-more { margin: 10px auto 0; }
+.gl-detail { border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; margin-bottom: 14px; background: var(--surface); }
+.gl-dsubj { font-weight: 700; font-size: calc(14.5px * var(--fs, 1)); overflow-wrap: anywhere; }
+.gl-drefs { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.gl-drefs .gl-ref { max-width: none; }
+.gl-body { margin: 8px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--mono); font-size: calc(12px * var(--fs, 1)); color: var(--text-2); }
+.gl-dmeta { margin-top: 8px; font-size: calc(12px * var(--fs, 1)); }
+.gl-dmeta code { font-family: var(--mono); }
+.gl-sha { font-family: var(--mono); font-size: calc(12px * var(--fs, 1)); }
+.gl-files { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); }
+.gl-fsum { font-size: calc(12px * var(--fs, 1)); color: var(--text-2); margin-right: 4px; }
+.gl-frow { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--border); border-radius: 6px; background: transparent; padding: 1px 7px 1px 3px; font-size: calc(12px * var(--fs, 1)); color: var(--text); cursor: pointer; }
+.gl-frow:hover { background: var(--surface-hover); }
 .dv-hunk .dv-range { font-family: var(--mono); opacity: .8; margin-right: 8px; }
 @media (max-width: 820px) {
   .dv-body { grid-template-columns: minmax(0, 1fr); }
   .dv-side { display: none; }
   .dv-h1 h2 { max-width: 100%; }
+  /* 좁은 화면의 커밋 그래프: 그래프 위, 고른 커밋 아래 */
+  .dv-body.log { grid-template-columns: minmax(0, 1fr); grid-template-rows: 42% minmax(0, 1fr); }
+  .dv-body.log .gl-side { display: flex; border-right: 0; border-bottom: 1px solid var(--border); }
 }
 .x-menu.wide { width: 520px; }
 .xm-opt .muted { margin-left: 0; text-align: left; }

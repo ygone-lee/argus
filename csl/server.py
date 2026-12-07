@@ -278,7 +278,7 @@ DIFF_IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/j
 DIFF_IMAGE_MAX = 20 * 1024 * 1024
 
 
-def diff_image(d, rel, side, mode):
+def diff_image(d, rel, side, mode, commit=None):
     """변경 보기의 이미지 파일 한쪽: (형식, 바이트) 또는 None. 읽기만 한다.
 
     old = 비교 기준(커밋 안 한 변경이면 HEAD, 브랜치 전체면 기본 브랜치와 갈라진 곳)의 그 파일,
@@ -288,11 +288,15 @@ def diff_image(d, rel, side, mode):
     if not ctype or rel.startswith(("/", "-")) or "\0" in rel or ".." in rel.split("/"):
         return None
     top = _git(d, "rev-parse", "--show-toplevel").strip() or d
-    if side == "old":
+    if commit or side == "old":
         against = "HEAD"
         if mode == "branch":
             base = _base_ref(d)
             against = (base and _git(d, "merge-base", "HEAD", base).strip()) or "HEAD"
+        if commit:   # 커밋 그래프에서 고른 커밋: 그 커밋(이후)과 첫 부모(이전)
+            if not _SHA.fullmatch(commit):
+                return None
+            against = commit + ("^" if side == "old" else "")
         try:
             r = subprocess.run(["git", "-C", top, "show", "%s:%s" % (against, rel)], capture_output=True, timeout=15)
         except (OSError, subprocess.SubprocessError):
@@ -333,6 +337,47 @@ def git_diff(d, mode="work"):
                head=_git(d, "log", "-1", "--format=%h %s").strip(),
                status=_git(d, "status", "--porcelain=v1"), stat=_git(d, "diff", against, "--stat", "--no-color", "-M"))   # ./argus diff 가 쓴다
     return out
+
+
+LOG_MAX = 2000   # 커밋 그래프에 한 번에 보일 최대 커밋 수
+_SHA = re.compile(r"[0-9a-f]{4,40}")
+
+
+def git_log(d, scope="all", limit=300):
+    """커밋 그래프 데이터: 커밋마다 sha·부모·ref·작성자·시각·제목(날짜 순이되 부모는 늘 자식 뒤). 읽기만, 제목의 비밀값은 가린다.
+    scope=all  로컬·원격 브랜치·태그 전부(갈라지고 합쳐진 것이 보이게) / head 지금 HEAD 에서 닿는 커밋만.
+    작성자 메일은 싣지 않는다(이름만)."""
+    if not _git(d, "rev-parse", "--verify", "--quiet", "HEAD").strip():
+        return {"error": "git 저장소가 아니거나 커밋이 없습니다"}
+    limit = max(1, min(int(limit or 300), LOG_MAX))
+    revs = ["--branches", "--remotes", "--tags", "HEAD"] if scope == "all" else ["HEAD"]
+    raw = _git(d, "log", "--date-order", "--format=%H\x1f%P\x1f%D\x1f%an\x1f%ct\x1f%s\x1e", "-n", str(limit + 1), *revs, "--",
+               timeout=30)
+    commits = []
+    for rec in raw.split("\x1e"):
+        f = rec.strip("\n").split("\x1f")
+        if len(f) < 6:
+            continue
+        commits.append({"sha": f[0], "parents": f[1].split(), "refs": [r for r in f[2].split(", ") if r],
+                        "author": f[3], "at": int(f[4] or 0), "subject": store.mask(f[5], private=False)})
+    more = len(commits) > limit
+    return {"scope": "all" if scope == "all" else "head", "commits": commits[:limit], "more": more,
+            "head": _git(d, "rev-parse", "HEAD").strip(), "base": _base_ref(d)}
+
+
+def git_commit(d, sha):
+    """커밋 하나: 메시지 전체·작성자·시각·부모·ref 와 diff(병합 커밋은 첫 부모와 비교). 읽기만, 비밀값은 가린다."""
+    if not _SHA.fullmatch(sha or ""):
+        return None
+    info = _git(d, "show", "-s", "--format=%H\x1f%P\x1f%D\x1f%an\x1f%ct\x1f%B", sha, "--").split("\x1f", 5)
+    if len(info) < 6:
+        return None
+    diff = _git(d, "show", "--format=", "--no-color", "--no-ext-diff", "-M", "--diff-merges=first-parent", info[0], "--", timeout=30)
+    msg = info[5].strip("\n")
+    subject, _, body = msg.partition("\n")
+    return {"sha": info[0], "parents": info[1].split(), "refs": [r for r in info[2].split(", ") if r], "author": info[3],
+            "at": int(info[4] or 0), "subject": store.mask(subject, private=False), "body": store.mask(body.strip("\n"), private=False),
+            "diff": store.mask(diff[:DIFF_MAX], private=False), "cut": len(diff) > DIFF_MAX}
 
 
 def live_agent(sid):
@@ -3746,6 +3791,18 @@ class Handler(BaseHTTPRequestHandler):
             mode = (query.get("mode") or ["work"])[0]
             out = git_diff(row["dir"], mode)
             return self._send(200, {"dir": row["dir"], "branch": row["branch"], **out})
+        m = re.fullmatch(r"/api/sessions/([\w\-]+)/(gitlog|commit)", path)
+        if m and method == "GET":
+            # 커밋 그래프(변경 보기의 세 번째 탭): gitlog = 브랜치가 갈라지고 합쳐진 커밋 목록, commit?sha= = 커밋 하나의 메시지·diff. 읽기만
+            row = conn.execute("SELECT COALESCE(worktree, cwd) AS dir, branch FROM sessions WHERE session_id=?", (m.group(1),)).fetchone()
+            if row is None or not row["dir"] or not os.path.isdir(row["dir"]):
+                return self._send(404, {"error": "폴더가 없습니다"})
+            if m.group(2) == "gitlog":
+                lim = (query.get("limit") or ["300"])[0]
+                out = git_log(row["dir"], (query.get("scope") or ["all"])[0], int(lim) if lim.isdigit() else 300)
+                return self._send(400 if out.get("error") else 200, {"dir": row["dir"], "branch": row["branch"], **out})
+            c = git_commit(row["dir"], (query.get("sha") or [""])[0])
+            return self._send(200, c) if c else self._send(404, {"error": "커밋을 찾지 못했습니다"})
         m = re.fullmatch(r"/api/sessions/([\w\-]+)/diff-image", path)
         if m and method == "GET":
             # 변경 보기에서 이미지 파일을 그림으로(바뀌기 전·후)
@@ -3753,7 +3810,7 @@ class Handler(BaseHTTPRequestHandler):
             if row is None or not row["dir"] or not os.path.isdir(row["dir"]):
                 return self._send(404, {"error": "폴더가 없습니다"})
             img = diff_image(row["dir"], (query.get("path") or [""])[0], (query.get("side") or ["new"])[0],
-                             (query.get("mode") or ["work"])[0])
+                             (query.get("mode") or ["work"])[0], (query.get("commit") or [None])[0])
             return self._send(200, img[1], img[0]) if img else self._send(404, {"error": "이미지를 찾지 못했습니다"})
         m = re.fullmatch(r"/api/sessions/([\w\-]+)/close-branch", path)
         if m and method == "POST":

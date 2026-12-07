@@ -2657,7 +2657,8 @@ function dvHunkRows(h, split) {
 const DV_IMG = /\.(png|jpe?g|gif|webp)$/i;
 function dvImageBody(f) {
   const url = (side, p) => `/api/sessions/${encodeURIComponent(S.diff.sid)}/diff-image?side=${side}` +
-    `&mode=${encodeURIComponent((S.diff.data && S.diff.data.mode) || "work")}&path=${encodeURIComponent(p)}`;
+    `&mode=${encodeURIComponent((S.diff.data && S.diff.data.mode) || "work")}&path=${encodeURIComponent(p)}` +
+    (S.diff.mode === "log" && S.diff.commit ? `&commit=${encodeURIComponent(S.diff.commit)}` : "");
   const fig = (label, u) => `<figure class="dv-img"><figcaption>${label}</figcaption>` +
     `<a class="zoom-img" href="${u}" target="_blank" rel="noopener" title="눌러서 크게 보기"><img src="${u}" alt="" loading="lazy"></a></figure>`;
   return `<div class="dv-imgs">${f.status !== "A" ? fig(f.status === "D" ? "삭제 전" : "이전", url("old", f.old || f.path)) : ""}` +
@@ -2685,7 +2686,7 @@ function dvFileCard(f, i) {
   return `<section class="dv-file ${f.collapsed ? "collapsed" : ""}" data-dfi="${i}">
     <header class="dv-fhead" data-dtoggle="${i}"><span class="dv-chev">▾</span><span class="dv-st ${f.status}" title="${DV_STATUS[f.status] || ""}">${f.status}</span>
       <span class="dv-fname">${name}</span>${dvCounts(f)}<span class="spacer"></span>
-      ${f.status !== "D" ? `<a class="linkish dv-open" href="#" data-action="open-file" data-path="${esc(full)}" title="기본 앱으로 열기 (⌥ 클릭: Finder)">열기</a>` : ""}</header>
+      ${f.status !== "D" && S.diff.mode !== "log" ? `<a class="linkish dv-open" href="#" data-action="open-file" data-path="${esc(full)}" title="기본 앱으로 열기 (⌥ 클릭: Finder)">열기</a>` : ""}</header>
     <div class="dv-fbody">${f.collapsed ? "" : dvFileBody(f)}</div></section>`;
 }
 function dvSide(d) {
@@ -2759,6 +2760,8 @@ async function openDiff(sid, mode) {
   if (mode) S.diff.mode = mode;
   box.hidden = false;
   const body = box.querySelector(".dv-body");
+  body.classList.toggle("log", S.diff.mode === "log");
+  if (S.diff.mode === "log") return openLog(sid);
   body.innerHTML = '<div class="dv-empty muted">불러오는 중…</div>';
   let d;
   try { d = await api("GET", `/api/sessions/${sid}/diff?mode=${S.diff.mode}`); } catch (err) { body.innerHTML = `<div class="dv-empty">${esc(err.message)}</div>`; return; }
@@ -2771,8 +2774,162 @@ async function openDiff(sid, mode) {
 }
 function dvRedraw() {   // 보기만 바꿀 때 — 다시 읽지 않고, 스크롤 자리(지금 파일)는 지킨다
   const cur = S.diff.cur;
+  if (S.diff.mode === "log") { if (S.diff.commitData) { drawCommit(S.diff.commitData); dvSetCur(cur, true); } return; }
   drawDiff(S.diff.data);
   dvSetCur(cur, true);
+}
+// ------------------------------------------------------------------ 커밋 그래프(변경 보기의 세 번째 탭 · ⋮ 메뉴)
+// 왼쪽: 커밋을 날짜 순으로 한 줄씩, 앞에 갈래 그림(브랜치가 갈라지고 합쳐진 선) · 브랜치·태그 표시. 오른쪽: 고른 커밋의 메시지와
+// diff(변경 보기와 같은 파일 카드 — 한 줄/나란히, J·K 파일, X 접기). ↑·↓ 이전·다음 커밋
+const GL_PAGE = 300;
+const GL_COLORS = ["#3b82f6", "#e5533d", "#16a34a", "#c88a1e", "#9333ea", "#0891b2", "#db2777", "#65a30d", "#ea580c", "#4f46e5"];
+S.diff.log = { scope: load("csl.glScope", "all"), limit: GL_PAGE, data: null, rows: [], width: 1 };
+// 갈래 자리 나누기: lanes[i] = 그 자리에서 다음에 올 커밋(sha). 커밋이 오면 그 커밋을 기다리던 자리들이 여기로 모이고(합쳐짐),
+// 첫 부모는 그 자리를 이어받고 나머지 부모는 빈 자리를 새로 잡는다(갈라짐 — 병합 커밋에서 위로 보면 갈라져 나간 선)
+function glLayout(commits) {
+  const lanes = [], colors = [], rows = [];
+  let next = 0, width = 1;
+  const free = () => { const i = lanes.indexOf(null); return i < 0 ? lanes.length : i; };
+  for (const c of commits) {
+    let col = lanes.indexOf(c.sha);
+    const tip = col < 0;   // 위에서 내려오는 선이 없다 — 브랜치 끝
+    if (tip) { col = free(); lanes[col] = c.sha; colors[col] = GL_COLORS[next++ % GL_COLORS.length]; }
+    const before = lanes.slice(), bcol = colors.slice();
+    const into = [];
+    lanes.forEach((x, i) => { if (x === c.sha) { into.push(i); lanes[i] = null; } });
+    const color = bcol[col];
+    const out = [];
+    c.parents.forEach((p, k) => {
+      let j = lanes.indexOf(p);
+      if (j < 0) {
+        j = k === 0 && lanes[col] == null ? col : free();
+        lanes[j] = p;
+        colors[j] = j === col && k === 0 ? color : GL_COLORS[next++ % GL_COLORS.length];
+      }
+      out.push(j);
+    });
+    while (lanes.length && lanes[lanes.length - 1] == null) { lanes.pop(); colors.pop(); }
+    const pass = [];
+    before.forEach((x, i) => { if (x && x !== c.sha) pass.push(i); });
+    rows.push({ col, tip, color, into: tip ? into.filter(i => i !== col) : into, out, pass, bcol, acol: colors.slice() });
+    width = Math.max(width, before.length, lanes.length, col + 1);
+  }
+  return { rows, width };
+}
+function glSvg(r, width, H) {
+  const LW = 14, x = i => 8 + i * LW, m = H / 2, W = 8 + width * LW;
+  const line = (d, c) => `<path d="${d}" stroke="${c}"/>`;
+  let p = "";
+  for (const i of r.pass) p += line(`M${x(i)} 0V${H}`, r.bcol[i]);
+  for (const i of r.into) p += line(i === r.col ? `M${x(i)} 0V${m}` : `M${x(i)} 0C${x(i)} ${m * 0.8} ${x(r.col)} ${m * 0.5} ${x(r.col)} ${m}`, r.bcol[i]);
+  for (const j of r.out) p += line(j === r.col ? `M${x(j)} ${m}V${H}` : `M${x(r.col)} ${m}C${x(r.col)} ${m * 1.5} ${x(j)} ${m * 1.2} ${x(j)} ${H}`, r.acol[j]);
+  const merge = r.out.length > 1;
+  const dot = `<circle cx="${x(r.col)}" cy="${m}" r="${merge ? 3.2 : 4}" fill="${merge ? "var(--surface-2)" : r.color}" stroke="${r.color}" stroke-width="${merge ? 2 : 1.5}"/>`;
+  return `<svg class="gl-g" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${p}${dot}</svg>`;
+}
+// %D(「HEAD -> main, origin/main, tag: v1」) → 표시. 같은 커밋에 main 과 origin/main 이 함께면 하나로(⇅). origin/HEAD 는 뺀다
+function glRefs(refs, small) {
+  let head = null;
+  const names = [];
+  for (const r of refs || []) {
+    if (r.startsWith("HEAD -> ")) { head = r.slice(8); names.push(head); }
+    else if (r === "HEAD") names.push("HEAD");
+    else if (!/\/HEAD$/.test(r)) names.push(r);
+  }
+  const local = new Set(names.filter(n => !n.startsWith("tag: ") && !/^origin\//.test(n)));
+  const out = [];
+  for (const n of names) {
+    if (n.startsWith("tag: ")) out.push(`<span class="gl-ref tag" title="태그">🏷 ${esc(n.slice(5))}</span>`);
+    else if (n === "HEAD") out.push(`<span class="gl-ref head" title="HEAD (브랜치 밖)">HEAD</span>`);
+    else if (/^origin\//.test(n)) { if (!local.has(n.slice(7))) out.push(`<span class="gl-ref remote" title="원격 브랜치">${esc(n)}</span>`); }
+    else {
+      const synced = names.includes("origin/" + n);
+      out.push(`<span class="gl-ref ${n === head ? "cur" : "local"}" title="${n === head ? "지금 브랜치(HEAD)" : "로컬 브랜치"}${synced ? ` · origin/${esc(n)} 와 같음` : ""}">${n === head ? "● " : ""}${esc(n)}${synced ? ' <span class="gl-sync">⇅</span>' : ""}</span>`);
+    }
+  }
+  if (small && out.length > 3) return out.slice(0, 2).join("") + `<span class="gl-ref more" title="${esc(names.join(", "))}">+${out.length - 2}</span>`;
+  return out.join("");
+}
+function glWhen(ts) {
+  const d = new Date(ts * 1000), now = new Date();
+  return d.getFullYear() === now.getFullYear() ? `${d.getMonth() + 1}/${d.getDate()} ${hm(ts)}` : `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`;
+}
+async function openLog(sid, keep) {
+  const box = $("#diffModal"), body = box.querySelector(".dv-body"), L = S.diff.log;
+  const s = sessionById(sid);
+  box.querySelector(".diff-title").textContent = s ? sessionTitle(s) : "";
+  box.querySelectorAll("[data-dmode]").forEach(b => b.classList.toggle("on", b.dataset.dmode === "log"));
+  box.querySelectorAll("[data-dview]").forEach(b => b.classList.toggle("on", b.dataset.dview === S.diff.view));
+  const side = body.querySelector(".gl-side"), top = keep && side ? side.scrollTop : 0;
+  if (!keep || !side) body.innerHTML = '<div class="dv-empty muted">불러오는 중…</div>';
+  let d;
+  try { d = await api("GET", `/api/sessions/${sid}/gitlog?scope=${L.scope}&limit=${L.limit}`); } catch (err) { body.innerHTML = `<div class="dv-empty">${esc(err.message)}</div>`; return; }
+  if (S.diff.sid !== sid || box.hidden || S.diff.mode !== "log") return;
+  L.data = d;
+  S.diff.dir = d.dir;
+  const lay = glLayout(d.commits);
+  L.rows = lay.rows; L.width = lay.width;
+  const merges = d.commits.filter(c => c.parents.length > 1).length;
+  box.querySelector(".dv-sub").innerHTML = `<span class="gl-where">${esc([base(d.dir), d.branch].filter(Boolean).join(" · "))}</span> · <span>커밋 ${d.commits.length}${d.more ? "+" : ""}</span>` +
+    (merges ? ` · <span>병합 ${merges}</span>` : "") + (lay.width > 1 ? ` · <span>갈래 ${lay.width}</span>` : "");
+  const fs = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--fs")) || 1;
+  const H = Math.round(26 * fs);
+  const rows = d.commits.map((c, i) => `<button class="gl-row${c.sha === d.head ? " head" : ""}" data-glsha="${c.sha}" data-gli="${i}" style="height:${H}px"
+      title="${esc(c.sha.slice(0, 10))} · ${esc(c.author)} · ${esc(glWhen(c.at))}${c.parents.length > 1 ? " · 병합" : ""}">${glSvg(L.rows[i], L.width, H)}
+      <span class="gl-subj">${glRefs(c.refs, true)}<span class="gl-s">${esc(c.subject)}</span></span><span class="gl-when">${esc(glWhen(c.at))}</span></button>`).join("");
+  const seg = `<div class="gl-tools"><div class="dv-seg" role="group" aria-label="브랜치 범위">
+      <button data-glscope="all" class="${L.scope === "all" ? "on" : ""}" title="로컬·원격 브랜치와 태그 모두">모든 브랜치</button>
+      <button data-glscope="head" class="${L.scope === "head" ? "on" : ""}" title="지금 HEAD 에서 닿는 커밋만">이 브랜치</button></div>
+      <span class="muted gl-keys">↑↓ 커밋 · J K 파일</span></div>`;
+  body.innerHTML = `<aside class="dv-side gl-side">${seg}<div class="gl-list">${rows}</div>${d.more ? `<button class="linkish gl-more" data-glmore>${GL_PAGE}개 더 보기</button>` : ""}</aside><div class="dv-main gl-main"></div>`;
+  body.querySelector(".gl-side").scrollTop = top;
+  body.querySelector(".dv-main").addEventListener("scroll", dvTrack, { passive: true });
+  const want = keep && S.diff.commit && d.commits.some(c => c.sha === S.diff.commit) ? S.diff.commit : d.head;
+  glSelect(d.commits.some(c => c.sha === want) ? want : (d.commits[0] || {}).sha, !keep);
+}
+async function glSelect(sha, scrollRow) {
+  if (!sha) { const m = $("#diffModal .gl-main"); if (m) m.innerHTML = '<div class="dv-empty">커밋이 없습니다</div>'; return; }
+  const box = $("#diffModal"), sid = S.diff.sid;
+  S.diff.commit = sha;
+  box.querySelectorAll(".gl-row").forEach(b => b.classList.toggle("on", b.dataset.glsha === sha));
+  const row = box.querySelector(`.gl-row[data-glsha="${sha}"]`);
+  if (row && scrollRow) row.scrollIntoView({ block: "nearest" });
+  const main = box.querySelector(".gl-main");
+  if (!main) return;
+  main.innerHTML = '<div class="dv-empty muted">불러오는 중…</div>';
+  let c;
+  try { c = await api("GET", `/api/sessions/${sid}/commit?sha=${sha}`); } catch (err) { main.innerHTML = `<div class="dv-empty">${esc(err.message)}</div>`; return; }
+  if (S.diff.commit !== sha || S.diff.sid !== sid || S.diff.mode !== "log") return;
+  S.diff.commitData = c;
+  S.diff.cur = 0;
+  S.diff.files = parseDiff(c.diff).map(f => ({ ...f, collapsed: (f.binary && !DV_IMG.test(f.path)) || DV_LOCK.test(f.path) || f.add + f.del > DV_BIG }));
+  drawCommit(c);
+}
+function glStep(n) {
+  const rows = [...$("#diffModal").querySelectorAll(".gl-row")];
+  const i = rows.findIndex(b => b.dataset.glsha === S.diff.commit);
+  const r = rows[Math.max(0, Math.min(rows.length - 1, (i < 0 ? 0 : i) + n))];
+  if (r && r.dataset.glsha !== S.diff.commit) glSelect(r.dataset.glsha, true);
+}
+function drawCommit(c) {
+  const main = $("#diffModal .gl-main");
+  if (!main) return;
+  const files = S.diff.files;
+  const add = files.reduce((n, f) => n + f.add, 0), del = files.reduce((n, f) => n + f.del, 0);
+  const short = sha => `<button class="linkish gl-sha" data-glsha="${sha}" title="이 커밋으로">${sha.slice(0, 7)}</button>`;
+  const head = `<section class="gl-detail">
+      <div class="gl-dsubj">${esc(c.subject)}</div>
+      ${c.refs.length ? `<div class="gl-drefs">${glRefs(c.refs)}</div>` : ""}
+      ${c.body ? `<pre class="gl-body">${esc(c.body)}</pre>` : ""}
+      <div class="gl-dmeta muted"><code>${esc(c.sha.slice(0, 10))}</code> · <span class="gl-author">${esc(c.author)}</span> · <span class="gl-time">${esc(new Date(c.at * 1000).toLocaleString(typeof LANG === "string" ? LANG : undefined))}</span>
+        · <span>${c.parents.length ? (c.parents.length > 1 ? "병합 — 부모" : "부모") : "첫 커밋"}</span> ${c.parents.map(short).join(" ")}</div>
+      ${c.parents.length > 1 ? '<div class="dv-notice">병합 커밋 — 첫 부모와 비교한 변경입니다(합쳐 들어온 브랜치가 가져온 것)</div>' : ""}
+      ${c.cut ? '<div class="dv-notice">너무 길어 앞부분만 보였습니다</div>' : ""}
+      ${files.length ? `<div class="gl-files"><span class="gl-fsum"><span>파일 ${files.length}</span> · <span class="dv-a">+${add}</span> <span class="dv-d">−${del}</span></span>` +
+        files.map((f, i) => `<button class="gl-frow" data-dfile="${i}" title="${esc(f.path)}"><span class="dv-st ${f.status}">${f.status}</span>${esc(base(f.path))}</button>`).join("") + "</div>" : ""}
+    </section>`;
+  main.innerHTML = head + (files.length ? files.map(dvFileCard).join("") : '<div class="dv-note">바뀐 파일이 없습니다</div>');
+  main.scrollTop = 0;
 }
 $("#diffModal").addEventListener("click", e => {
   const box = $("#diffModal");
@@ -2780,9 +2937,14 @@ $("#diffModal").addEventListener("click", e => {
   const t = e.target;
   const md = t.closest("[data-dmode]");
   if (md) { if (md.dataset.dmode !== S.diff.mode || !S.diff.data) openDiff(S.diff.sid, md.dataset.dmode); return; }
+  const gs = t.closest("[data-glsha]");
+  if (gs) { glSelect(gs.dataset.glsha, !gs.closest(".gl-side")); return; }
+  const gc = t.closest("[data-glscope]");
+  if (gc) { if (gc.dataset.glscope !== S.diff.log.scope) { S.diff.log.scope = gc.dataset.glscope; save("csl.glScope", S.diff.log.scope); S.diff.log.limit = GL_PAGE; openLog(S.diff.sid); } return; }
+  if (t.closest("[data-glmore]")) { S.diff.log.limit += GL_PAGE; openLog(S.diff.sid, true); return; }
   const vw = t.closest("[data-dview]");
   if (vw) { S.diff.view = vw.dataset.dview; save("csl.diffView", S.diff.view); if (S.diff.data) dvRedraw(); return; }
-  if (t.closest("[data-dreload]")) { openDiff(S.diff.sid, S.diff.mode); return; }
+  if (t.closest("[data-dreload]")) { if (S.diff.mode === "log") openLog(S.diff.sid, true); else openDiff(S.diff.sid, S.diff.mode); return; }
   const fr = t.closest("[data-dfile]");
   if (fr) { dvToggle(+fr.dataset.dfile, true); dvSetCur(+fr.dataset.dfile, true); return; }
   const tg = t.closest("[data-dtoggle]");
@@ -2792,6 +2954,7 @@ $("#diffModal").addEventListener("click", e => {
 document.addEventListener("keydown", e => {
   if ($("#diffModal").hidden || e.metaKey || e.ctrlKey || e.altKey || isTyping()) return;
   const act = { KeyJ: () => dvSetCur(S.diff.cur + 1, true), KeyK: () => dvSetCur(S.diff.cur - 1, true),
+    ...(S.diff.mode === "log" ? { ArrowDown: () => glStep(1), ArrowUp: () => glStep(-1) } : {}),
     KeyV: () => { S.diff.view = S.diff.view === "split" ? "unified" : "split"; save("csl.diffView", S.diff.view); if (S.diff.data) dvRedraw(); },
     KeyX: () => dvToggle(S.diff.cur) }[e.code];
   if (!act) return;
@@ -3032,6 +3195,7 @@ function openColMenu(btn) {
       ${s.state !== "ended" && !s.desktop ? `<button class="cm-item danger" data-cm="quit">⏻ 세션 종료 <span class="muted">Codex 를 닫고(/quit) 터미널 탭도 닫기</span></button>` : ""}
       <button class="cm-item" data-cm="pin">📌 ${pinOf(s) ? "고정 풀기" : "맨 앞에 고정"} <span class="muted">P</span></button>
       <button class="cm-item" data-cm="diff">🧾 변경 보기 <span class="muted">커밋 안 한 변경</span></button>
+    <button class="cm-item" data-cm="gitlog">🌿 커밋 그래프 <span class="muted">브랜치가 갈라지고 합쳐진 것</span></button>
       ${shellItem(s)}
       ${endedTeamItem(s)}
       ${S.dev ? `<button class="cm-item" data-cm="dev-snap">🐞 지금 상태 저장 <span class="muted">개발용 · .dev/</span></button>` : ""}
@@ -3050,6 +3214,7 @@ function openColMenu(btn) {
     ${s.brain ? "" /* 브레인은 패널에 따로 떠서 고정·목표·변경·너비가 의미 없다 — 다시 열기·종료·원격만 */ : `<button class="cm-item" data-cm="pin">📌 ${pinOf(s) ? "고정 풀기" : "맨 앞에 고정"} <span class="muted">P</span></button>
     ${d !== "ended" ? `<button class="cm-item" data-cm="goal">🎯 ${s.goal && !s.goal.met ? "목표 바꾸기·풀기" : "목표 걸기"} <span class="muted">/goal</span></button>` : ""}
     <button class="cm-item" data-cm="diff">🧾 변경 보기 <span class="muted">커밋 안 한 변경</span></button>
+    <button class="cm-item" data-cm="gitlog">🌿 커밋 그래프 <span class="muted">브랜치가 갈라지고 합쳐진 것</span></button>
     ${shellItem(s)}
     ${endedTeamItem(s)}
     ${S.dev ? `<button class="cm-item" data-cm="dev-snap">🐞 지금 상태 저장 <span class="muted">개발용 · .dev/</span></button>` : ""}
@@ -3201,6 +3366,7 @@ $("#colMenu").addEventListener("click", async e => {
   if (item.dataset.cm === "pin") return togglePin(sid);
   if (item.dataset.cm === "goal") return openGoalMenu(sid, btnOfCol(sid, ".col-menu-btn"));
   if (item.dataset.cm === "diff") return openDiff(sid);
+  if (item.dataset.cm === "gitlog") return openDiff(sid, "log");
   if (item.dataset.cm === "shell") { menu.hidden = true; return openShellAt(sid); }
   if (item.dataset.cm === "team-ended") {
     menu.hidden = true;

@@ -52,6 +52,7 @@
     ./argus focus <세션>             그 세션의 터미널 탭을 앞으로
     ./argus switch|attach|close-branch <세션>   갈래 전환·백그라운드 세션 탭으로 열기·갈래 닫기
     ./argus diff <세션> [줄 수]      그 세션 폴더의 커밋 안 한 변경
+    ./argus log <세션> [head] [-n 개수] · log <세션> <sha> [줄 수]   커밋 그래프(브랜치·병합·부모) · 커밋 하나의 메시지·diff
     ./argus tasks <세션> [번호]      그 세션이 띄운 백그라운드 작업(서브에이전트·명령)과 무엇을 하는지
     ./argus agents [stop|attach|rm <ID>]   백그라운드 세션(claude agents) 목록·멈추기·열기·지우기
     ./argus daily [오늘|어제|YYYY-MM-DD] [--run]   하루 정리(작업 일지) 보기·만들기
@@ -1015,6 +1016,33 @@ def cmd_diff(args):
     print("\n".join(lines[:n]) + ("\n… (%d줄 더)" % (len(lines) - n) if len(lines) > n else ""))
 
 
+def cmd_log(args):
+    _need(args, 1, "log <세션> [head] [-n 개수] | log <세션> <sha> [줄 수]")
+    s = target(args[0])
+    rest = args[1:]
+    if rest and re.fullmatch(r"[0-9a-f]{4,40}", rest[0]):
+        c = api("GET", "/api/sessions/%s/commit?sha=%s" % (s["session_id"], rest[0]))
+        print("%s · %s · %s" % (c["sha"][:10], c.get("author") or "", time.strftime("%Y-%m-%d %H:%M", time.localtime(c.get("at") or 0))))
+        print("부모: " + (" ".join(p[:8] for p in c.get("parents") or []) or "없음(첫 커밋)") +
+              (" — 병합 커밋, 첫 부모와 비교" if len(c.get("parents") or []) > 1 else "") + (" · " + ", ".join(c["refs"]) if c.get("refs") else ""))
+        print("\n" + c.get("subject", "") + ("\n\n" + c["body"] if c.get("body") else "") + "\n")
+        lines = (c.get("diff") or "").splitlines()
+        n = int(rest[1]) if len(rest) > 1 and rest[1].isdigit() else 200
+        return print("\n".join(lines[:n]) + ("\n… (%d줄 더)" % (len(lines) - n) if len(lines) > n else ""))
+    n = int(rest[rest.index("-n") + 1]) if "-n" in rest and rest.index("-n") + 1 < len(rest) else 40
+    d = api("GET", "/api/sessions/%s/gitlog?scope=%s&limit=%d" % (s["session_id"], "head" if "head" in rest else "all", n))
+    print("%s · %s%s · 기본 브랜치 %s" % (s.get("title") or "", d.get("dir") or "", " · " + d["branch"] if d.get("branch") else "", d.get("base") or "?"))
+    for c in d.get("commits") or []:
+        ps = c.get("parents") or []
+        mark = "M" if len(ps) > 1 else ("@" if c["sha"] == d.get("head") else "*")
+        refs = [r for r in c.get("refs") or [] if not r.endswith("/HEAD")]
+        print("%s %s%s %s — %s %s%s" % (mark, c["sha"][:8], " [" + ", ".join(refs) + "]" if refs else "", c.get("subject", ""),
+                                       c.get("author") or "", time.strftime("%m/%d %H:%M", time.localtime(c.get("at") or 0)),
+                                       "  (병합: %s)" % " + ".join(p[:8] for p in ps) if len(ps) > 1 else ""))
+    if d.get("more"):
+        print("… 더 있음 (-n 으로 늘리기)")
+
+
 def cmd_tasks(args):
     _need(args, 1, "tasks <세션> [번호]   (그 세션이 띄운 백그라운드 작업 · 번호를 주면 무엇을 하는지)")
     s = target(args[0])
@@ -1183,7 +1211,7 @@ def main():
             "pin": cmd_pin, "unpin": lambda a: cmd_pin(a, False), "rename": cmd_rename, "stop": cmd_stop, "model": cmd_model,
             "perm": cmd_perm, "rewind": cmd_rewind, "ask": cmd_ask, "answer": cmd_answer, "focus": cmd_focus,
             "switch": lambda a: cmd_branch(a, "switch"), "attach": lambda a: cmd_branch(a, "attach"),
-            "close-branch": lambda a: cmd_branch(a, "close-branch"), "diff": cmd_diff, "tasks": cmd_tasks, "agents": cmd_agents,
+            "close-branch": lambda a: cmd_branch(a, "close-branch"), "diff": cmd_diff, "log": cmd_log, "tasks": cmd_tasks, "agents": cmd_agents,
             "daily": cmd_daily, "settings": cmd_settings, "open": cmd_open, "seen": cmd_seen, "_docs-hook": cmd_docs_hook}
     if not args or args[0] not in cmds:
         print(__doc__)

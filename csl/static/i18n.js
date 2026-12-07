@@ -11,7 +11,7 @@ const I18N_SKIP = ".col-term, .tp-tabs, .md, .bubble, .col-title, .title-text, .
   ".note-text, .daily-body, .sr-text, .sr-title, .sr-scope, .msg-notice .muted, .notice-sum, .ib-target, #langSel, " +
   ".chip.proj, .pm-name, .pc-name, .cmp-text, .note-input, .ctx-note, .nm-prompt, textarea, script, style, code, pre, " +
   // 카드 보기·곁질문·활동·인박스 칸반·카드 기록·카드 대화의 사용자 내용
-  ".fam-tab-t, .goal-t, .ag-main b, .ag-last, .ib-run-sum, .ib-file, .pc-head, .pc-opt, .bgt-desc, .task-title, .task-meta, .task-body, .dv-tbl, .dv-fname, .dv-commit, .diff-title, .sc-title, .sc-recap, .sc-last, .sc-meta .chip, .aside-q, .aside-a, .act-main b, .act-text, .ib-todo, .ibl-text, " +
+  ".fam-tab-t, .goal-t, .ag-main b, .ag-last, .ib-run-sum, .ib-file, .pc-head, .pc-opt, .bgt-desc, .task-title, .task-meta, .task-body, .dv-tbl, .dv-fname, .dv-commit, .diff-title, .gl-s, .gl-ref, .gl-when, .gl-dsubj, .gl-body, .gl-author, .gl-time, .gl-frow, .gl-where, .sc-title, .sc-recap, .sc-last, .sc-meta .chip, .aside-q, .aside-a, .act-main b, .act-text, .ib-todo, .ibl-text, " +
   ".sp-desc:not(.sp-board), .kb-h > div, .ibc-u, .ibc-err, .cmp-rich, .sref, .chip.wt, .chip.br, .ib-stage .muted, .ib-reply-text, .cn-name, .act-main .muted, .act-ask-t, .sw-title, .sw-where, .resume-name, .ibp-t, .ibp-sub, .skill-row label .muted, mark.cfg-m";
 
 // [한국어, 日本語, English]
@@ -622,6 +622,15 @@ const I18N_ROWS = [
   ["예: 테스트가 모두 통과하고 린트 오류가 없는지", "例: テストがすべて通り、リントエラーがないか", "e.g. all tests pass and no lint errors"], ["풀기", "解除", "Clear"], ["바꾸기", "変更", "Change"], ["걸기", "設定", "Set"],
   ["🎯 목표 바꾸기·풀기", "🎯 目標を変更・解除", "🎯 Change or clear goal"], ["🎯 목표 걸기", "🎯 目標を設定", "🎯 Set a goal"],
   ["🧾 변경 보기", "🧾 変更を見る", "🧾 View changes"], ["브랜치 전체", "ブランチ全体", "Whole branch"], ["한 줄", "1列", "Unified"], ["나란히", "並べて", "Side by side"],
+  ["커밋 그래프", "コミットグラフ", "Commit graph"], ["🌿 커밋 그래프", "🌿 コミットグラフ", "🌿 Commit graph"], ["브랜치가 갈라지고 합쳐진 것", "ブランチの分岐と合流", "where branches split and merge"],
+  ["커밋 그래프 — 브랜치가 갈라지고 합쳐진 것, 커밋을 누르면 그 커밋의 변경", "コミットグラフ — ブランチの分岐と合流、コミットを押すとその変更", "Commit graph — where branches split and merge; click a commit for its changes"],
+  ["모든 브랜치", "すべてのブランチ", "All branches"], ["이 브랜치", "このブランチ", "This branch"], ["로컬·원격 브랜치와 태그 모두", "ローカル・リモートのブランチとタグすべて", "Local and remote branches and tags"],
+  ["지금 HEAD 에서 닿는 커밋만", "今の HEAD から辿れるコミットのみ", "Only commits reachable from HEAD"], ["↑↓ 커밋 · J K 파일", "↑↓ コミット · J K ファイル", "↑↓ commits · J K files"],
+  ["{}개 더 보기", "さらに {} 件", "{} more"], ["병합 {}", "マージ {}", "Merges {}"], ["갈래 {}", "レーン {}", "Lanes {}"], ["부모", "親", "Parent"], ["병합 — 부모", "マージ — 親", "Merge — parents"], ["첫 커밋", "最初のコミット", "Root commit"],
+  ["이 커밋으로", "このコミットへ", "Go to this commit"], ["커밋이 없습니다", "コミットがありません", "No commits"], ["바뀐 파일이 없습니다", "変更されたファイルはありません", "No files changed"],
+  ["병합 커밋 — 첫 부모와 비교한 변경입니다(합쳐 들어온 브랜치가 가져온 것)", "マージコミット — 最初の親との差分です(合流したブランチが持ち込んだもの)", "Merge commit — changes against the first parent (what the merged branch brought in)"],
+  ["지금 브랜치(HEAD)", "今のブランチ(HEAD)", "Current branch (HEAD)"], ["로컬 브랜치", "ローカルブランチ", "Local branch"], ["원격 브랜치", "リモートブランチ", "Remote branch"], ["태그", "タグ", "Tag"], ["HEAD (브랜치 밖)", "HEAD (ブランチ外)", "HEAD (detached)"],
+  ["git 저장소가 아니거나 커밋이 없습니다", "git リポジトリではないか、コミットがありません", "Not a git repository, or no commits"], ["커밋을 찾지 못했습니다", "コミットが見つかりません", "Commit not found"],
   ["파일 {}", "ファイル {}", "Files {}"], ["커밋 {}", "コミット {}", "Commits {}"], ["커밋 {}+", "コミット {}+", "Commits {}+"],
   ["{*} 과 비교", "{*} と比較", "vs {*}"], ["바이너리 파일 — 내용은 보이지 않습니다", "バイナリファイル — 内容は表示しません", "Binary file — contents not shown"],
   ["이전", "変更前", "Before"], ["이후", "変更後", "After"], ["삭제 전", "削除前", "Before deletion"],
