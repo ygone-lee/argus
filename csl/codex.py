@@ -1507,13 +1507,27 @@ def session_id_of(tg, timeout=90):
     ok, _ = paste(tg, "/status")
     if not ok:
         return None
-    for _ in range(10):
+    # 0.174 부터 /status 는 탭 창(「Session status」 — Overview · Configuration · Session)이고 Session: 줄은 세 번째 탭에 있다.
+    # → 로 탭을 넘기며 찾고, 다 읽으면 Esc 로 창을 닫는다(예전처럼 기다리기만 하면 ID 를 못 읽어 칸이 안 생기고 창이 남았다)
+    sid, panel, rights = None, False, 0
+    for _ in range(14):
         time.sleep(0.4)
-        for line in tg.terminal.screen(tg.handle):
-            m = _SESSION_LINE.search(line)
-            if m:
-                return m.group(1)
-    return None
+        lines = tg.terminal.screen(tg.handle)
+        panel = panel or _status_panel(lines)
+        sid = next((m.group(1) for m in (_SESSION_LINE.search(ln) for ln in lines) if m), None)
+        if sid:
+            break
+        if panel and rights < 3:
+            tg.terminal.write(tg.handle, "\x1b[C")
+            rights += 1
+    if panel and _status_panel(tg.terminal.screen(tg.handle)):
+        tg.terminal.write(tg.handle, "\x1b")
+    return sid
+
+
+def _status_panel(lines):
+    """/status 의 탭 창이 떠 있는지(제목 줄과 아래 안내 줄)."""
+    return any("Session status" in ln for ln in lines) and any("esc close" in ln for ln in lines[-8:])
 
 
 def slug_of(name):
