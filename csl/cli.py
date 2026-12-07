@@ -45,6 +45,7 @@
     ./argus rename <세션> '<제목>'   이름 바꾸기(터미널의 /rename 도)
     ./argus stop <세션>              작업 중인 Claude 멈추기(Esc)
     ./argus model <세션> [sonnet|opus|haiku|fable] [--effort …]   모델·effort 바꾸기(이 세션만)
+    ./argus autocompact <세션> [auto|<토큰>]   자동 컴팩트 시점 보기·바꾸기(/autocompact — 그 모델의 모든 세션, 예: 300k)
     ./argus perm <세션> <auto|default|acceptEdits|plan|bypassPermissions>   권한 모드 (bypassPermissions = 권한 확인 없이, 필요하면 다시 시작 · Codex: auto|default|readonly|bypassPermissions)
     ./argus rewind <세션> <#tN> [conversation|both|code|summarize_from|summarize_upto]   그 요청 앞으로 되돌리기(/rewind)
     ./argus ask <세션> · answer <세션> <질문마다 번호|1,3|기타:글>   묻고 있는 질문·권한 확인 창 보기·답하기(창은 번호 하나)
@@ -228,7 +229,8 @@ def facts(s):
         out.append("턴 %d" % s["turn_count"])
     ctx = s.get("ctx") or {}
     if ctx.get("pct") is not None:
-        out.append("컨텍스트 %s%%" % (("%.0f" % ctx["pct"]) if isinstance(ctx["pct"], (int, float)) else ctx["pct"]))
+        out.append("컨텍스트 %s%%" % (("%.0f" % ctx["pct"]) if isinstance(ctx["pct"], (int, float)) else ctx["pct"])
+                   + (" (자동 컴팩트 %s 기준)" % _ac_text(ctx) if (ctx.get("ac") or {}).get("tokens") else ""))
     if s.get("running"):
         out.append("터미널 " + (s.get("term_label") or "열림"))
     elif s["state"] != "ended":
@@ -918,6 +920,29 @@ def cmd_model(args):
     _say(s, _post(s, "model", {"model": model, "effort": effort}).get("message") or "바꿨습니다")
 
 
+def _ac_text(ctx):
+    a = (ctx or {}).get("ac") or {}
+    if not a:
+        return "모름"
+    if a.get("off"):
+        return "꺼짐(/config)"
+    tok = lambda n: "%dk" % round(n / 1000.0) if n < 1000000 else "%gm" % (n / 1000000.0)
+    if a.get("setting") == "auto" or not a.get("setting"):
+        return "auto" + (" (약 %s)" % tok(a["tokens"]) if a.get("tokens") else "")
+    return tok(a["setting"]) + {"project": " · 프로젝트 설정", "local": " · 로컬 설정"}.get(a.get("source"), "")
+
+
+def cmd_autocompact(args):
+    _need(args, 1, "autocompact <세션> [auto|<토큰>]   (예: 300k · 100k 이상 · 그 모델의 모든 세션에 적용)")
+    s = target(args[0])
+    if len(args) < 2:
+        ctx = s.get("ctx") or {}
+        pct = ctx.get("pct")
+        _say(s, "자동 컴팩트 시점 %s%s" % (_ac_text(ctx), " · 지금 %.0f%% 참" % pct if isinstance(pct, (int, float)) else ""))
+        return
+    _say(s, _post(s, "autocompact", {"window": args[1]}).get("message") or "바꿨습니다")
+
+
 def cmd_perm(args):
     _need(args, 2, "perm <세션> <auto|default|acceptEdits|plan|bypassPermissions>   (권한 모드 · Codex: auto|default|readonly|bypassPermissions)")
     s = target(args[0])
@@ -1208,7 +1233,7 @@ def main():
     cmds = {"sessions": cmd_sessions, "usage": cmd_usage, "session": cmd_session, "search": cmd_search, "timeline": cmd_timeline, "turn": cmd_turn, "inbox": cmd_inbox, "calendar": cmd_calendar,
             "send": cmd_send, "remote": cmd_remote, "shell": cmd_shell, "notes": cmd_notes, "events": cmd_events, "git": cmd_git,
             "quit": cmd_quit, "restart": cmd_restart, "import": lambda a: cmd_restart(a, False), "restore": cmd_restore, "archive": cmd_archive, "unarchive": lambda a: cmd_archive(a, False), "new": cmd_new, "note": cmd_note,
-            "pin": cmd_pin, "unpin": lambda a: cmd_pin(a, False), "rename": cmd_rename, "stop": cmd_stop, "model": cmd_model,
+            "pin": cmd_pin, "unpin": lambda a: cmd_pin(a, False), "rename": cmd_rename, "stop": cmd_stop, "model": cmd_model, "autocompact": cmd_autocompact,
             "perm": cmd_perm, "rewind": cmd_rewind, "ask": cmd_ask, "answer": cmd_answer, "focus": cmd_focus,
             "switch": lambda a: cmd_branch(a, "switch"), "attach": lambda a: cmd_branch(a, "attach"),
             "close-branch": lambda a: cmd_branch(a, "close-branch"), "diff": cmd_diff, "log": cmd_log, "tasks": cmd_tasks, "agents": cmd_agents,

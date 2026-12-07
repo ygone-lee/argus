@@ -1139,6 +1139,53 @@ def claude_cmd(conn, sess, body):
     return 200, _claude_after(tg, text, before, _cl_transcript(conn, sess), _CL_AT[tg.handle])
 
 
+def autocompact_arg(value):
+    """보드·CLI 가 준 자동 컴팩트 크기 → /autocompact 인자("auto"·"300k"). 틀리면 (None, 오류)."""
+    v = str(value if value is not None else "").strip().lower().replace(",", "").replace(" ", "")
+    if v == "auto":
+        return "auto", None
+    m = re.fullmatch(r"(\d+(?:\.\d+)?)([km]?)", v)
+    if not m:
+        return None, "auto 또는 토큰 수(예: 300k, 300000)"
+    n = float(m.group(1)) * {"": 1, "k": 1000, "m": 1000000}[m.group(2)]
+    if not m.group(2) and n < 10000:   # 300 → 300k (Claude Code 도 그렇게 읽는다)
+        n *= 1000
+    n = int(round(n))
+    if n < store.AC_MIN:
+        return None, "자동 컴팩트 크기는 100k 이상이어야 합니다"
+    return ("%dm" % (n // 1000000) if n % 1000000 == 0 else "%dk" % (n // 1000) if n % 1000 == 0 else str(n)), None
+
+
+_AC_RESULT = re.compile(r"Auto-?compact[^\n]*", re.I)
+
+
+def set_autocompact(conn, sess, value):
+    """/autocompact <크기|auto> 를 그 세션 터미널에 보낸다 — Claude Code 가 그 모델의 크기를 사용자 설정에 저장하고
+    이 세션에도 바로 적용한다(같은 모델의 다른 세션도 따른다). 결과 줄(「Autocompact set to …」)을 돌려준다."""
+    arg, err = autocompact_arg(value)
+    if err:
+        return 400, {"error": err}
+    if sess.get("agent") == "codex":
+        return 400, {"error": "Claude Code 세션만 됩니다"}
+    if sess["state"] in ("working", "waiting"):
+        return 409, {"error": "작업 중이거나 확인 필요 상태에서는 바꾸지 않습니다 — 끝난 뒤에 해 주세요"}
+    r = claude_cmd(conn, sess, {"text": "/autocompact " + arg})
+    if r[0] != 200:
+        return r
+    d = r[1]
+    if d.get("picker") or d.get("terminal"):   # 크기를 못 읽고 선택 창이 열렸다 — 아무것도 바꾸지 않고 닫는다
+        tg, _ = terminal_target(conn, sess)
+        if tg:
+            _claude_close(tg)
+        return 502, {"error": "선택 창이 열려 저장하지 않고 닫았습니다 — 터미널에서 /autocompact 로 골라 주세요"}
+    text = (d.get("output") or d.get("panel") or "").strip()
+    line = next((m.group(0).strip() for m in _AC_RESULT.finditer(text)), "") or (text.splitlines() or [""])[-1].strip()
+    unchanged = bool(re.search(r"unchanged|takes precedence|can't|failed", text, re.I))
+    return (409 if unchanged else 200), ({"error": "바뀌지 않았습니다: " + (line or text)[:300]} if unchanged else
+                                         {"ok": True, "window": arg, "message": "자동 컴팩트 시점: " + ("auto" if arg == "auto" else arg)
+                                          + (" · " + line[:200] if line else "")})
+
+
 _USAGE_LINE = re.compile(r"^Current week \((.+?)\):\s*([\d.]+)% used(?:\s*·\s*resets\s+(.+?))?(?:\s*\([^)]*\))?\s*$")
 _USAGE_RESET = re.compile(r"^(?:([A-Z][a-z]{2})\s+(\d{1,2}))?(?:\s*at)?\s*(?:(\d{1,2})(?::(\d{2}))?\s*(am|pm))?$", re.I)
 _MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
@@ -1949,6 +1996,9 @@ def list_state(conn, days, show_archived):
         s["unread"] = bool(last_response and last_response["response_at"] > (s["last_seen_at"] or 0))
         sessions.append(s)
     estimate_context_windows(conn, sessions)
+    for s in sessions:   # 자동 컴팩트 시점(/autocompact) — % 를 그 기준으로
+        if s.get("agent") != "codex":
+            store.apply_autocompact(s.get("ctx"), (s.get("ctx") or {}).get("model") or s.get("model"), s.get("cwd"))
     notes = [dict(n) for n in conn.execute(
         "SELECT * FROM notes WHERE done=0 OR done_at >= ? ORDER BY done, created_at DESC",
         (store.now() - 86400,),
@@ -3616,6 +3666,12 @@ class Handler(BaseHTTPRequestHandler):
             if sess is None:
                 return self._send(404, {"error": "no session"})
             return self._send(*run_recap(conn, sess))
+        m = re.fullmatch(r"/api/sessions/([\w\-]+)/autocompact", path)
+        if m and method == "POST":
+            sess = session_row(conn, m.group(1))
+            if sess is None:
+                return self._send(404, {"error": "no session"})
+            return self._send(*set_autocompact(conn, sess, body.get("window")))
         m = re.fullmatch(r"/api/sessions/([\w\-]+)/claude-cmd", path)
         if m and method == "POST":
             sess = session_row(conn, m.group(1))

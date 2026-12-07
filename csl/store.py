@@ -1292,7 +1292,7 @@ def context_info(session_id, transcript_path):
         pct = st.get("ctx_pct")
         if pct is None and used is not None:
             pct = round(used * 100.0 / st["ctx_size"], 1)
-        return {"used": used, "size": st["ctx_size"], "pct": pct, "at": at, "src": "statusline"}
+        return {"used": used, "size": st["ctx_size"], "pct": pct, "at": at, "src": "statusline", "model": st.get("model")}
     if not transcript_path:
         return None
     try:
@@ -1306,6 +1306,95 @@ def context_info(session_id, transcript_path):
         used, model = _last_context_tokens(transcript_path)
         _ctx_cache[transcript_path] = (mtime, (used, model))
     return {"used": used, "size": None, "pct": None, "at": mtime, "src": "transcript", "model": model} if used else None
+
+
+# ---- 자동 컴팩트 시점(/autocompact — Claude Code 2.1.33x). 컨텍스트가 이 크기(토큰)에 가까워지면 자동으로 요약한다.
+# 설정 파일의 modelSettings.<모델>.autoCompactWindow(모델별 — /autocompact 가 사용자 설정에 쓴다) 또는 맨 위 autoCompactWindow,
+# 값은 토큰 수(100k 이상) 또는 "auto"(모델에 맞춘 크기 — 1M 모델은 대개 400k). 상태줄의 used_percentage 도 이 크기 기준이다.
+AC_MIN = 100000
+USER_SETTINGS = os.path.expanduser("~/.claude/settings.json")
+_settings_cache = {}
+
+
+def _settings_file(path):
+    try:
+        mtime = os.path.getmtime(path)
+    except OSError:
+        return None
+    hit = _settings_cache.get(path)
+    if hit and hit[0] == mtime:
+        return hit[1]
+    try:
+        with open(path, encoding="utf-8") as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        d = None
+    d = d if isinstance(d, dict) else None
+    _settings_cache[path] = (mtime, d)
+    return d
+
+
+def model_key(model):
+    """설정 키로 쓰는 모델 이름 — [1m]·날짜 꼬리를 뗀다(claude-opus-5-5[1m] → claude-opus-5-5)."""
+    m = (model or "").split("[")[0].strip().lower()
+    return re.sub(r"-\d{8}$", "", m)
+
+
+def autocompact_setting(model, cwd=None):
+    """그 모델의 자동 컴팩트 설정 — {"tokens": N 또는 None(auto), "source": local|project|user, "off": 자동 컴팩트 꺼짐}.
+    가까운 설정 파일부터(.claude/settings.local.json → .claude/settings.json → ~/.claude/settings.json) 처음 값이 있는 곳.
+    한 파일 안에서는 모델별 값이 맨 위 값보다 먼저다. 아무 데도 없으면 auto. (환경 변수 CLAUDE_CODE_AUTO_COMPACT_WINDOW 는 모른다)"""
+    key = model_key(model)
+    files = []
+    if cwd:
+        files += [("local", os.path.join(cwd, ".claude", "settings.local.json")),
+                  ("project", os.path.join(cwd, ".claude", "settings.json"))]
+    files.append(("user", USER_SETTINGS))
+    out, off = {"tokens": None, "source": None}, None
+    for src, path in files:
+        d = _settings_file(path)
+        if not d:
+            continue
+        if off is None and isinstance(d.get("autoCompactEnabled"), bool):
+            off = not d["autoCompactEnabled"]
+        if out["source"]:
+            continue
+        v = None
+        ms = d.get("modelSettings")
+        if isinstance(ms, dict) and key:
+            v = next((e["autoCompactWindow"] for k, e in ms.items()
+                      if model_key(k) == key and isinstance(e, dict) and e.get("autoCompactWindow") is not None), None)
+        if v is None:
+            v = d.get("autoCompactWindow")
+        if v == "auto":
+            out["source"] = src
+        elif isinstance(v, (int, float)) and not isinstance(v, bool) and v >= AC_MIN:
+            out.update(tokens=int(v), source=src)
+    out["off"] = bool(off)
+    return out
+
+
+def apply_autocompact(c, model, cwd=None):
+    """컨텍스트 정보(c)에 자동 컴팩트 시점(c["ac"])을 붙이고 % 를 그 시점 기준으로 맞춘다(도넛이 꽉 차면 곧 자동 요약).
+    auto 면 실제 크기를 설정에서 알 수 없어, 상태줄 % 가 창 크기보다 작은 기준으로 계산돼 있으면 거기서 거꾸로 짐작한다."""
+    if not c:
+        return
+    used, size = c.get("used") or 0, c.get("size")
+    st = autocompact_setting(model or c.get("model"), cwd)
+    tokens, est = st["tokens"], False
+    if st["off"]:
+        tokens = None
+    elif tokens is None and used and c.get("src") == "statusline" and (c.get("pct") or 0) >= 10:
+        guess = used * 100.0 / c["pct"]
+        if size and guess < size * 0.95:
+            tokens, est = int(round(guess / 10000.0)) * 10000, True
+    if tokens and size:
+        tokens = min(tokens, size)
+    c["ac"] = {"tokens": tokens, "setting": st["tokens"] or "auto", "source": st["source"], "estimated": est, "off": st["off"]}
+    # 짐작한 값·auto 면 상태줄 % 를 그대로(이미 그 기준이다). 꺼져 있으면 창 전체 기준
+    base = tokens if tokens and not est else size if st["off"] else None
+    if base and used:
+        c["pct"] = round(used * 100.0 / base, 1)
 
 
 _goal_cache = {}

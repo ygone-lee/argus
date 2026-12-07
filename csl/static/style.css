@@ -993,6 +993,16 @@ button.ctx-chip:hover { box-shadow: 0 0 0 1px var(--border-strong) inset; color:
 }
 .ctx-note:focus { border-color: var(--accent); }
 .ctx-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; font-size: calc(11.5px * var(--fs, 1)); }
+.ac-sec { margin: 12px 0 6px; padding-top: 10px; border-top: 1px solid var(--border); }
+.ac-sec .muted { font-size: calc(11.5px * var(--fs, 1)); margin-top: 2px; }
+.ac-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.ac-chip {
+  padding: 3px 8px; border: 1px solid var(--border-strong); border-radius: 999px; background: var(--surface); color: var(--text-2);
+  font: inherit; font-size: calc(11.5px * var(--fs, 1)); cursor: pointer;
+}
+.ac-chip:hover:not(:disabled) { border-color: var(--accent); color: var(--text); }
+.ac-chip.on { background: var(--accent); border-color: var(--accent); color: #fff; cursor: default; }
+.ac-chip:disabled:not(.on) { opacity: .5; cursor: default; }
 
 /* ---------------------------------------------------------------- 컴팩트 진행 중 */
 .ctx-ring.spin {

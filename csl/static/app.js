@@ -3066,7 +3066,7 @@ function stickBottom(el, frames = 8) {
 // 켜져 있으면 claude.ai/code 의 그 세션으로 가는 배지, 보드가 켜 달라고 보낸 직후에는 「연결 중」
 // 컨텍스트 사용량. 상태줄에서 받은 값이면 %·막대, 기록 파일로만 알면 토큰 수만
 function fmtTokens(n) {
-  return n >= 1e6 ? (n / 1e6).toFixed(n >= 1e7 ? 0 : 1) + "M" : n >= 1000 ? Math.round(n / 1000) + "k" : String(n || 0);
+  return n >= 1e6 ? (n / 1e6).toFixed(n >= 1e7 ? 0 : 1).replace(/\.0$/, "") + "M" : n >= 1000 ? Math.round(n / 1000) + "k" : String(n || 0);
 }
 function ctxChip(s, d) {
   if (s.compact_at) {
@@ -3077,7 +3077,9 @@ function ctxChip(s, d) {
   if (!c || !c.used || c.pct == null || d === "ended") return "";
   const pct = Math.min(100, Math.round(c.pct));
   const lv = pct >= 85 ? "hot" : pct >= 70 ? "warm" : "";
-  const tip = `컨텍스트 ${pct}% 사용 · ${fmtTokens(c.used)} / ${fmtTokens(c.size)} 토큰` +
+  const ac = acTokens(c);
+  const tip = (ac ? `자동 컴팩트까지 ${pct}% · ${fmtTokens(c.used)} / ${fmtTokens(ac)} 토큰 (창 ${fmtTokens(c.size)})`
+                  : `컨텍스트 ${pct}% 사용 · ${fmtTokens(c.used)} / ${fmtTokens(c.size)} 토큰`) +
     (c.estimated ? "\n창 크기는 추정(같은 모델이 200k 를 넘겨 쓴 적이 있으면 1M, 아니면 200k)" : "");
   // 도넛: 채워진 각도 = 사용 %
   if (isCodex(s)) return `<span class="ctx-chip ${lv}" title="${esc(tip)}"><span class="ctx-ring" style="--p:${pct}"></span>${pct}%</span>`;
@@ -3399,7 +3401,20 @@ $("#board").addEventListener("scroll", () => {
   if (["bgt", "ports"].includes($("#xMenu").dataset.kind)) closeXMenu();   // 칸 너비에 맞춰 붙인 목록 — 칸이 움직이면 닫는다
 }, { passive: true });
 
-// ------------------------------------------------------------------ 컨텍스트 도넛 → 컴팩트(/compact [남길 말])
+// ------------------------------------------------------------------ 컨텍스트 도넛 → 컴팩트(/compact [남길 말])·자동 컴팩트 시점(/autocompact)
+// 자동 컴팩트 시점(토큰) — 서버가 설정 파일(/autocompact 가 쓰는 곳)에서 읽거나 상태줄 % 로 짐작한 값. 모르면 0
+function acTokens(c) { return (c && c.ac && !c.ac.off && c.ac.tokens) || 0; }
+function acLabel(c) {
+  const a = c.ac || {};
+  if (a.off) return "꺼짐(/config)";
+  if (a.setting === "auto" || !a.setting) return "auto" + (a.tokens ? ` (약 ${fmtTokens(a.tokens)})` : "");
+  return fmtTokens(a.setting) + (a.source === "project" ? " · 프로젝트 설정" : a.source === "local" ? " · 로컬 설정" : "");
+}
+function acChoices(c) {
+  const top = c.size || 1000000, out = ["auto"];
+  for (let n = 100000; n <= top; n += 100000) out.push(n);
+  return out;
+}
 function openCtxMenu(btn) {
   const menu = $("#ctxMenu"), sid = btn.dataset.sid;
   if (!menu.hidden && menu.dataset.sid === sid) { menu.hidden = true; return; }
@@ -3411,11 +3426,17 @@ function openCtxMenu(btn) {
   menu.dataset.sid = sid;
   menu.innerHTML = `
     <div class="ctx-head"><span class="ctx-ring big" style="--p:${Math.min(100, Math.round(c.pct))}"></span>
-      <div><b>컨텍스트 ${Math.round(c.pct)}%</b><div class="muted">${fmtTokens(c.used)} / ${fmtTokens(c.size)} 토큰${c.estimated ? " · 창 크기 추정" : ""}</div></div></div>
+      <div><b>${acTokens(c) ? "자동 컴팩트까지" : "컨텍스트"} ${Math.round(c.pct)}%</b><div class="muted">${fmtTokens(c.used)} / ${fmtTokens(acTokens(c) || c.size)} 토큰${acTokens(c) ? ` · 창 ${fmtTokens(c.size)}` : ""}${c.estimated ? " · 창 크기 추정" : ""}</div></div></div>
     <div class="ctx-sec">지금까지의 대화를 요약해 컨텍스트를 비웁니다(/compact).</div>
     <textarea class="ctx-note" rows="3" placeholder="요약할 때 남길 말(선택) — 예: 지금 고치는 버그와 남은 할 일 위주로" ${blocked ? "disabled" : ""}></textarea>
     <div class="ctx-foot"><span class="muted">${esc(blocked || "Enter 로 실행 · 남길 말은 한 줄로 보냅니다")}</span>
-      <button class="btn primary" data-ctx-run ${blocked ? "disabled" : ""}>컴팩트</button></div>`;
+      <button class="btn primary" data-ctx-run ${blocked ? "disabled" : ""}>컴팩트</button></div>
+    ${c.ac && !c.ac.off ? `<div class="ctx-sec ac-sec">자동 컴팩트 시점 <b>${esc(acLabel(c))}</b>
+      <div class="muted">컨텍스트가 이만큼 차면 자동으로 요약합니다(/autocompact). ${esc(modelName(c.model || s.model) || "이 모델")}의 모든 세션에 적용됩니다.</div></div>
+    <div class="ac-chips">${acChoices(c).map(v => {
+      const on = v === "auto" ? (c.ac.setting === "auto" || !c.ac.setting) : c.ac.setting === v;
+      return `<button class="ac-chip${on ? " on" : ""}" data-ac="${v}" ${blocked || on ? "disabled" : ""}>${v === "auto" ? "auto" : fmtTokens(v)}</button>`;
+    }).join("")}</div>` : c.ac && c.ac.off ? `<div class="ctx-sec muted">자동 컴팩트가 꺼져 있습니다(/config 의 Auto-compact).</div>` : ""}`;
   menu.hidden = false;
   placeMenu(menu, btn);
   const ta = menu.querySelector(".ctx-note");
@@ -3437,6 +3458,20 @@ async function runCompact() {
     toast(err.message);
     btn.disabled = false;
     btn.textContent = "컴팩트";
+  }
+}
+async function setAutocompact(sid, value, btn) {
+  const chips = [...$("#ctxMenu").querySelectorAll("[data-ac]")];
+  chips.forEach(b => b.disabled = true);
+  if (btn) btn.textContent = "…";
+  try {
+    const r = await api("POST", `/api/sessions/${sid}/autocompact`, { window: value });
+    $("#ctxMenu").hidden = true;
+    toast(r.message);
+    setTimeout(refresh, 800);
+  } catch (err) {
+    toast(err.message);
+    $("#ctxMenu").hidden = true;
   }
 }
 // ------------------------------------------------------------------ 브레인(Argus Brain) 패널
@@ -4399,7 +4434,11 @@ $("#newMenu").addEventListener("keydown", e => {
   if (e.key !== "Enter" || e.shiftKey || imeBusy(e)) return;
   if (e.target.matches(".nm-cwd, .nm-prompt, .nm-title")) { e.preventDefault(); runNewSession(); }
 });
-$("#ctxMenu").addEventListener("click", e => { if (e.target.closest("[data-ctx-run]")) runCompact(); });
+$("#ctxMenu").addEventListener("click", e => {
+  if (e.target.closest("[data-ctx-run]")) return runCompact();
+  const ac = e.target.closest("[data-ac]");
+  if (ac && !ac.disabled) setAutocompact($("#ctxMenu").dataset.sid, ac.dataset.ac, ac);
+});
 $("#ctxMenu").addEventListener("keydown", e => {
   if (e.target.classList.contains("ctx-note") && e.key === "Enter" && !e.shiftKey && !imeBusy(e)) {
     e.preventDefault();
