@@ -334,8 +334,39 @@ def _serial(fn):
         if not t:
             return fn(t, *a, **k)
         with hold(t):
+            unscroll(t)   # 키를 넣기 전에 화면을 맨 아래로 — 모든 조작이 지금 화면(입력칸·창)을 읽고 확인한다
             return fn(t, *a, **k)
     return run
+
+
+# ---------------------------------------------------------------- 올려 둔 화면(전체 화면 모드의 스크롤)
+# Claude Code 전체 화면 모드(설정 tui: fullscreen)는 대화를 자체로 스크롤한다. 위로 올려 둔 채면 화면에는 지난 대화만 보이고
+# 입력칸·질문 창·권한 창은 아래에 숨는다 — 그 화면을 읽으면 「창이 없다」·「입력칸이 없다」로 보여 답하기·보내기가 매번 멈췄다
+# (12-07 Dream). 그때 맨 아래 줄에 「Jump to bottom / N new messages / Waiting for your answer … ↓」 알림이 붙는다.
+# ctrl+end(scroll:bottom)로 맨 아래로 간다 — 이미 맨 아래면 아무 일도 없고, 질문 창의 선택 상태도 그대로다(2.1.337 실측).
+# tmux copy-mode 는 해당 없다: capture-pane 은 원래 화면을, paste-buffer 는 앱에 바로 넣는다.
+CTRL_END = "\x1b[1;5F"
+_SCROLLED = re.compile(r"(?:Jump to bottom|\d+ new messages?|Waiting for (?:your answer|permission))\s*(?:\([^)]{1,20}\)\s*)?↓")
+
+
+def scrolled(lines):
+    """화면이 위로 올라가 있다 — 대화 영역 맨 아래에 「Jump to bottom (click) ↓」 같은 알림이 있다. 알림 자리는 대화 영역의 바닥이라
+    입력칸이 보이면 그 바로 위, 질문 창이 떠 있으면 화면 맨 아래 줄이다. 알림은 그 줄의 글 위에 겹쳐 그려져 앞뒤로 대화 글이
+    이어질 수 있다(「…에  Waiting for your answer (click) ↓  과 상관없이…」) — 아래 14줄에서 찾는다."""
+    return any(_SCROLLED.search(ln.replace("\xa0", " ")) for ln in (lines or [])[-14:])
+
+
+def unscroll(t):
+    """올려 둔 화면을 맨 아래로 내린다(ctrl+end). 내렸거나 원래 맨 아래면 True, 내려가지 않으면 False."""
+    if not t or not scrolled(_screen(t)):
+        return True
+    for _ in range(2):
+        _raw(t, CTRL_END)
+        for _ in range(10):
+            time.sleep(0.15)
+            if not scrolled(_screen(t)):
+                return True
+    return False
 
 
 # 빈 입력칸에 「!」가 들어가면 Claude Code 가 bash 모드로 바뀌어 Enter 에 그 줄을 셸 명령으로 바로 실행한다(권한 확인 없음,
@@ -360,6 +391,7 @@ def make_room(t, rows=ROOM_ROWS, fits=None):
     입력칸을 보므로, 보내는 쪽(보드 보내기·예약 보내기·send_prompt·type_text)이 맨 먼저 부른다. 보내기가 끝나면(send_prompt·
     type_text 가 돌아올 때) 바로 되돌린다 — 그 칸의 터미널을 보고 있으면 크기가 바뀌는 게 보이므로 짧게. 창이 떠서 보내지 않고
     멈췄으면 ROOM_FOR 초 뒤 저절로 되돌린다."""
+    unscroll(t)   # 올려 둔 화면이면 먼저 맨 아래로(늘려도 소용없다)
     grow = getattr(t.terminal, "grow", None) if t else None
     if not grow:
         return
@@ -1319,7 +1351,7 @@ _ask_lock = threading.Lock()
 def ask_on_screen(t):
     """질문 창(AskUserQuestion)이 터미널에 떠 있으면 True, 평소 입력칸만 보이면 False, 화면을 못 읽으면 None."""
     lines = _screen(t)
-    if not lines:
+    if not lines or scrolled(lines):   # 올려 둔 화면 — 창이 아래에 숨어 있을 수 있다(없다고 보고 질문을 지우면 안 된다)
         return None
     if _ask_view(lines):
         return True
