@@ -354,7 +354,7 @@ _room = {}        # handle → (되돌릴 시각, 터미널)
 _room_lock = threading.Lock()
 
 
-def make_room(t):
+def make_room(t, rows=ROOM_ROWS, fits=None):
     """입력칸이 화면에 안 보이면(칸 안의 작은 터미널 크기로 줄어든 창 — 입력칸 위에 피드백 초안 같은 상자가 붙으면 화면이 높이를
     넘어 입력칸이 밑으로 잘린다, 12-01) 창을 잠깐 늘려 입력칸이 보이게 한다. 보내기 전 확인·보내기·들어갔는지 확인이 모두 화면의
     입력칸을 보므로, 보내는 쪽(보드 보내기·예약 보내기·send_prompt·type_text)이 맨 먼저 부른다. 보내기가 끝나면(send_prompt·
@@ -363,14 +363,15 @@ def make_room(t):
     grow = getattr(t.terminal, "grow", None) if t else None
     if not grow:
         return
+    fits = fits or (lambda scr: _input_line_of(scr) is not None or _input_open(scr) is not None)
     scr = _screen(t)
-    if _input_line_of(scr) is not None or _input_open(scr) is not None:
+    if fits(scr):
         with _room_lock:
             if t.handle in _room:
                 _room[t.handle] = (time.time() + ROOM_FOR, t.terminal)   # 늘린 채로 보내는 중 — 되돌리기를 미룬다
         return
     with _room_lock:
-        grown = t.handle in _room or grow(t.handle, ROOM_ROWS)
+        grown = grow(t.handle, rows) or t.handle in _room   # 이미 늘렸어도 더 높이 필요하면 더 늘린다(grow 는 이미 높으면 그대로)
         if not grown:
             return
         first = t.handle not in _room
@@ -380,8 +381,7 @@ def make_room(t):
     end = time.time() + 2.0
     while time.time() < end:   # Claude Code 가 새 크기로 다시 그릴 때까지
         time.sleep(0.2)
-        scr = _screen(t)
-        if _input_line_of(scr) is not None or _input_open(scr) is not None:
+        if fits(_screen(t)):
             break
 
 
@@ -1329,6 +1329,7 @@ def ask_on_screen(t):
 def _ask_view(lines):
     """질문 창 화면 해석. {'kind': 'question'|'review', ...} 또는 None(창이 없음)."""
     # v2.1.316 은 질문 글 앞에 세로줄(「│ 질문…」)을 그린다 — 떼고 읽는다(그대로 두면 질문 글이 달라 「창이 안 보인다」로 멈췄다)
+    barred = [bool(re.match(r"^\s*│", ln)) for ln in lines]
     lines = [re.sub(r"^\s*│\s?", "", ln.replace("\xa0", " ")).rstrip() for ln in lines]
     # 검토 화면은 v2.1.334 부터 아래의 「Ready to submit your answers?」 줄 없이 제출·취소 줄로 끝난다(그 줄만 보다가 검토 화면을
     # 못 알아봐 「검토 화면이 나오지 않았습니다」로 멈췄다)
@@ -1341,6 +1342,8 @@ def _ask_view(lines):
         if s.startswith("←") or (s[:1] in ("☐", "☒") and len(s) < 80):
             top = i
             break
+    if top is None:
+        top = _ask_top(lines, barred, review)
     if top is None:
         return None
     body = lines[top + 1:]
@@ -1379,6 +1382,27 @@ def _ask_view(lines):
     return {"kind": "question", "question": " ".join(question), "rows": rows, "submit_cursor": submit_cursor, "chat": chat}
 
 
+def _ask_top(lines, barred, review):
+    """탭 줄(「← ☐ … ✔ Submit →」)이 없는 창의 머리 위치. 칸이 좁고 낮아 질문 창이 화면에 다 안 들어가면 Claude Code 가 탭 줄을
+    빼고 그린다(「↑ 3 more lines」) — 그 줄만 찾다가 「질문 창이 보이지 않습니다」로 멈췄다. 검토 화면은 제목 줄 바로 위,
+    질문 화면은 첫 선택지(1.) 위의 세로줄(│) 붙은 질문 글 묶음 바로 위. 못 찾으면 None."""
+    if review:
+        i = next((i for i in range(len(lines) - 1, -1, -1) if lines[i].strip() == "Review your answers"), None)
+        return None if i is None else i - 1
+    first = next((i for i in range(len(lines) - 1, -1, -1)
+                  if (m := _ASK_ROW.match(lines[i])) and m.group(2) == "1"), None)
+    if first is None:
+        return None
+    i = first - 1
+    while i >= 0 and not lines[i].strip():
+        i -= 1
+    if i < 0 or not barred[i]:
+        return None
+    while i >= 0 and barred[i]:
+        i -= 1
+    return i
+
+
 def _norm_q(s):
     return re.sub(r"\s+", "", s or "")
 
@@ -1394,7 +1418,20 @@ def _other_ok(row, other):
     return got == want or (len(want) > 300 and got.startswith(want[:100]) and want[-30:] in got)
 
 
+ASK_ROOM_ROWS = 120   # 질문 창이 화면에 다 안 들어갈 때 잠깐 늘릴 창 높이(줄)
+_MORE_LINES = re.compile(r"[↑↓] \d+ more lines?")
+
+
+def _ask_fits(scr):
+    """질문 창이 화면에 다 들어갔는지 — 칸이 좁고 낮으면 Claude Code 가 위를 잘라 그리고(탭 줄·질문 글·앞 선택지까지)
+    「↑ 16 more lines」를 붙인다. 그러면 질문·선택지를 확인할 수 없어 창을 잠깐 늘린다."""
+    lines = [ln.strip() for ln in scr or []]
+    return not any(_MORE_LINES.search(ln) for ln in lines[-30:]) and \
+        any(ln.startswith("←") or ln.startswith("☐") or ln.startswith("☒") for ln in lines)
+
+
 @_serial
+@_restores_room
 def answer_ask(t, questions, answers):
     """(성공 여부, 안내 문구). answers[i] = {"choices": [1-기반 번호…], "other": "직접 입력"}."""
     if not t:
@@ -1402,14 +1439,17 @@ def answer_ask(t, questions, answers):
     if not _ask_lock.acquire(blocking=False):
         return False, "다른 답을 넣는 중입니다"
     try:
+        make_room(t, ASK_ROOM_ROWS, _ask_fits)
         return _answer_ask(t, questions, answers)
     finally:
         _ask_lock.release()
 
 
 @_serial
+@_restores_room
 def decline_ask(t, questions):
     """질문 창에서 「Chat about this」 — 답하지 않고 대화로. 첫 질문과 같은 창일 때만, 그 번호 키만(Esc 없음). (성공 여부, 안내)"""
+    make_room(t, ASK_ROOM_ROWS, _ask_fits)
     v = _ask_view(_screen(t))
     qs = {_norm_q(q.get("question"))[:40] for q in questions}
     if not v or v["kind"] != "question" or not any(_norm_q(v["question"]).startswith(q) for q in qs):
