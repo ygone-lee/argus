@@ -164,5 +164,32 @@ class Web(Tmux):
             return True
         return bool(self._t("kill-session", "-t", name))
 
+    # ---------------------------------------------------------- 에이전트 팀 팀원 창 떼어 내기
+    # 에이전트 팀(teammateMode tmux)은 팀원을 팀장 창을 쪼갠 칸에 띄운다. 칸 안의 좁은 보드 터미널에서는 팀장 쪽이 30칸 안팎으로
+    # 찌그러져 질문 창·선택지·입력칸이 접히고 잘려, 보내기·답하기가 자꾸 막혔다(12-10 Dream: 팀장 29칸). 팀원은 보드가 팀장 칸 위
+    # 탭으로 따로 보여 주므로 터미널에서 나란히 둘 필요가 없다 — 팀원 칸을 제 tmux 세션으로 옮겨 팀장이 창 전체를 쓰게 한다.
+    # 칸 ID(%N)는 옮겨도 그대로라 팀장 Claude 가 팀원에게 보내기·종료(kill-pane)하는 것도, 보드의 팀원 탭도 그대로 된다(2.1.341 실측).
+    # 팀원은 `… --agent-name <이름> …` 으로 시작한다(pane_start_command).
+    _TEAMMATE_CMD = re.compile(r"\s--agent-name[= ]['\"]?([\w.\-]+)")
+
+    def unsplit_teammates(self):
+        """팀장 창을 함께 쓰는 팀원 칸을 저마다의 tmux 세션(team-<이름>-N)으로 옮긴다. 옮긴 수."""
+        r = self._t("list-panes", "-a", "-F", "#{pane_id}\t#{window_panes}\t#{pane_start_command}")
+        moved = 0
+        for line in (r.stdout.splitlines() if r else []):
+            pane, panes, cmd = (line.split("\t", 2) + ["", ""])[:3]
+            m = self._TEAMMATE_CMD.search(cmd)
+            if not m or not panes.isdigit() or int(panes) < 2 or not self.valid(pane):
+                continue
+            name = "team-%s-%d" % (re.sub(r"[^\w\-]+", "-", m.group(1))[:30].strip("-") or "mate", int(time.time() * 1000) % 10**7)
+            w = self._t("new-session", "-d", "-P", "-F", "#{window_id}", "-s", name, "-x", "160", "-y", "48", "-e", "ARGUS_WEB=1")
+            placeholder = w.stdout.strip() if w else ""
+            if not placeholder.startswith("@"):
+                continue
+            if self._t("break-pane", "-d", "-s", pane, "-t", "=%s:" % name):
+                moved += 1
+            self._t("kill-window", "-t", placeholder)   # 자리 잡으려고 만든 빈 창 — 옮기지 못했으면 세션째 사라진다
+        return moved
+
 
 TERMINAL = Web

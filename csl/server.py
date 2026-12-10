@@ -1842,10 +1842,16 @@ def _clear_loop():
 
 
 def _reap_loop():
+    web = terminals.registry().get("web")
     while True:
         try:
             reap_tabs()
         except Exception:  # noqa: BLE001 - 탭 정리가 서버를 죽이면 안 된다
+            pass
+        try:
+            if web and web.available():
+                web.unsplit_teammates()   # 팀장 창을 쪼개고 뜬 에이전트 팀 팀원을 제 세션으로(csl/terminals/web.py)
+        except Exception:  # noqa: BLE001
             pass
         time.sleep(3)
 
