@@ -491,6 +491,12 @@ async function focusCol(sid) {
     await renderBrain();
     return $("#bpChat .col");
   }
+  // 칸은 보드 보기에만 있다 — 인박스·활동 보기에서 부르면(인박스 카드로 띄운 새 세션 등) 보드로 넘어간다. 안 넘어가면 띄울 때
+  // 연 터미널 창만 닫히고 화면은 인박스에 남아 새 칸이 사라진 것처럼 보였다
+  if (S.view !== "board") {
+    setView("board");
+    if (S.boardMode === "cards") setBoardMode("cols");
+  }
   let idx = boardSessions().findIndex(s => s.session_id === sid);
   if (idx < 0 && S.projFilter && allBoardSessions().some(s => s.session_id === sid)) {
     setProjFilter("");   // 다른 프로젝트의 칸이면 필터를 풀고 간다
