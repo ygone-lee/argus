@@ -622,8 +622,61 @@ def handle(data):
     return out
 
 
+def gate(data):
+    """`hook.py --gate` — PermissionRequest 훅(동기). 확인 창을 보드 서버(csl/gate.py)에 올리고 보드에서 답할 때까지 기다린다.
+    보드가 답하면 그 결정을 돌려주고, 서버가 없거나 요청이 끝났으면(터미널에서 답함) 아무것도 돌려주지 않는다 — 그러면
+    Claude Code 는 터미널 창의 답을 따른다. 터미널에서 먼저 답하면 Claude Code 가 이 훅을 끝낸다."""
+    import time
+    import urllib.error
+    import urllib.request
+    if data.get("hook_event_name") != "PermissionRequest" or not data.get("session_id"):
+        return None
+    base = "http://127.0.0.1:%d/api/gate" % store.PORT
+
+    def call(path, body=None, timeout=3):
+        req = urllib.request.Request(base + path, data=json.dumps(body).encode() if body is not None else None,
+                                     headers={"Content-Type": "application/json"}, method="POST" if body is not None else "GET")
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.loads(r.read() or b"{}")
+
+    payload = {k: data.get(k) for k in ("session_id", "tool_name", "tool_input", "permission_suggestions", "permission_mode")}
+    try:
+        rid = call("/open", payload, timeout=1)["id"]
+    except (OSError, ValueError, KeyError, urllib.error.URLError):
+        return None   # 보드 서버가 없다 — 터미널에서 답한다
+    end, misses = time.time() + 23 * 3600, 0
+    while time.time() < end:
+        try:
+            r = call("/%s/wait" % rid, timeout=15)
+            misses = 0
+        except (OSError, ValueError, urllib.error.URLError):
+            misses += 1   # 서버를 다시 띄우는 중일 수 있다 — 잠깐 뒤 다시(오래 없으면 그만)
+            if misses > 30:
+                return None
+            time.sleep(2)
+            continue
+        if r.get("decision"):
+            return {"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": r["decision"]}}
+        if r.get("gone"):
+            return None
+        if r.get("unknown"):   # 서버가 다시 떠 요청을 잊었다 — 같은 내용으로 다시 올린다
+            try:
+                rid = call("/open", payload, timeout=1)["id"]
+            except (OSError, ValueError, KeyError, urllib.error.URLError):
+                time.sleep(2)
+    return None
+
+
 def main():
     if os.environ.get("CSL_SKIP"):
+        return
+    if "--gate" in sys.argv:
+        try:
+            out = gate(json.load(sys.stdin))
+            if out:
+                sys.stdout.write(json.dumps(out))
+        except Exception:  # noqa: BLE001 - 훅 실패가 Claude 를 막으면 안 된다(아무것도 안 돌려주면 터미널 창대로)
+            pass
         return
     try:
         data = json.load(sys.stdin)

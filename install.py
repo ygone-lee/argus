@@ -54,6 +54,9 @@ HOOKS = [
     ("StopFailure", None, True),
     ("Notification", None, True),
     ("PermissionRequest", None, True),
+    # 확인 창 통로(csl/gate.py): 권한 확인·질문·계획 승인을 보드에서 답하면 화면 대신 이 훅이 그 답을 돌려준다. 답을 기다려야 해
+    # 동기이고 오래 기다린다 — 기다리는 동안에도 터미널에는 같은 창이 떠서 거기서 답해도 된다(먼저 온 답이 들어간다)
+    ("PermissionRequest", None, "gate"),
     ("PreToolUse", "AskUserQuestion|ExitPlanMode", True),
     ("PostToolUse", "*", True),
     ("SessionEnd", None, False),
@@ -465,7 +468,9 @@ def main():
         command = "%s %s" % (shlex.quote(PYTHON), shlex.quote(HOOK))   # 경로에 공백이 있어도 되게
         for event, matcher, is_async in HOOKS:
             entry = {"type": "command", "command": command, "timeout": 5}
-            if is_async:
+            if is_async == "gate":
+                entry = {"type": "command", "command": command + " --gate", "timeout": 86400}
+            elif is_async:
                 entry["async"] = True
             group = {"hooks": [entry]}
             if matcher:

@@ -22,7 +22,7 @@ from urllib.parse import parse_qs, urlparse
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from csl import agentsetup, boards, brain, cardchat, codex, commands, config, connectors, daily, delegate, devlog, focus, gitreport, hook, inboxrun, locate, notesreport, ports, sendqueue, skills, store, terminals, update, webterm  # noqa: E402
+from csl import agentsetup, boards, brain, cardchat, codex, commands, config, connectors, daily, delegate, devlog, focus, gate, gitreport, hook, inboxrun, locate, notesreport, ports, sendqueue, skills, store, terminals, update, webterm  # noqa: E402
 from csl.terminals import tmux as tmux_term  # noqa: E402
 from csl.terminals import web as web_term  # noqa: E402
 
@@ -638,9 +638,13 @@ def clear_stale_ask(conn, sid, min_age=4):
     row = conn.execute("SELECT state, state_at, ask, terminal FROM sessions WHERE session_id=?", (sid,)).fetchone()
     if not row or row["state"] != "waiting" or not row["ask"] or store.now() - (row["state_at"] or 0) < min_age:
         return False
-    tg = focus.target_of(dict(row, session_id=sid))
-    if not tg or focus.ask_on_screen(tg) is not False:
+    # 확인 창 통로(csl/gate.py): 훅이 그 질문을 아직 기다리면 떠 있는 것, 왔다가 끝났으면 터미널에서 답한 것 — 화면을 읽지 않는다
+    if gate.live(sid, {"AskUserQuestion"}):
         return False
+    if not gate.seen(sid, {"AskUserQuestion"}, since=(row["state_at"] or 0) - 5):
+        tg = focus.target_of(dict(row, session_id=sid))
+        if not tg or focus.ask_on_screen(tg) is not False:
+            return False
     conn.execute("UPDATE sessions SET ask=NULL, state='done', state_detail=NULL, state_at=? WHERE session_id=? AND ask=?",
                  (store.now(), sid, row["ask"]))
     return True
@@ -3097,6 +3101,15 @@ class Handler(BaseHTTPRequestHandler):
                     seen.add(p)
                     recent.append(p)
             return self._send(200, {"projects": projects, "recent": recent[:12]})
+        if path == "/api/gate/open" and method == "POST":
+            # PermissionRequest 훅(hook.py --gate)이 확인 창을 올린다 — 보드에서 답하면 /wait 로 돌려준다(csl/gate.py)
+            if not body.get("session_id") or not body.get("tool_name"):
+                return self._send(400, {"error": "session_id·tool_name"})
+            return self._send(200, {"id": gate.open_req(body["session_id"], body["tool_name"], body.get("tool_input"),
+                                                        body.get("permission_suggestions"), body.get("permission_mode"))})
+        m = re.fullmatch(r"/api/gate/([0-9a-f]{16})/wait", path)
+        if m and method == "GET":
+            return self._send(200, gate.wait(m.group(1)))
         if method == "GET" and path == "/api/resumable":
             # 이어 열 수 있는 끝난 세션(Claude Code·Codex) — 새 보드 창의 「↻ 이어 열기」. q: 제목·프로젝트·폴더·브랜치·ID 앞자리
             q = (query.get("q") or [""])[0].strip()[:200]
@@ -3122,6 +3135,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(409, {"error": "질문이 바뀌었습니다 — 새로 고쳐 주세요"})
             if clear_stale_ask(conn, sess["session_id"], min_age=0):
                 return self._send(409, {"error": STALE_ASK, "cleared": True})
+            # 확인 창 통로: 훅이 이 질문을 기다리고 있으면 화면 대신 구조화된 답으로(csl/gate.py). 못 넘겼으면 아래 화면 입력으로
+            gr = gate.live(sess["session_id"], {"AskUserQuestion"})
+            if gr and [q.get("question") for q in (gr.input.get("questions") or [])] != [q.get("question") for q in ask["questions"]]:
+                gr = None
+            if gr and body.get("chat"):
+                if gate.decide(gr.id, gate.deny(gate.DECLINE)):
+                    return self._send(200, {"ok": True, "message": "질문에 답하지 않고 대화로 넘겼습니다 — 하고 싶은 말을 입력창에 쓰세요"})
+                gr = None
             if body.get("chat"):   # 「Chat about this」 — 답하지 않고 대화로
                 handle, err = terminal_target(conn, sess)
                 if not handle:
@@ -3133,7 +3154,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(400, {"error": "모든 질문에 답해 주세요"})
             for q, a in zip(questions, answers):
                 ch, other = a.get("choices") or [], (a.get("other") or "").strip()
-                if any(o.get("preview") for o in q.get("options") or []):
+                if not gr and any(o.get("preview") for o in q.get("options") or []):
                     return self._send(409, {"error": "미리보기가 있는 질문은 터미널에서 답해 주세요"})
                 if not ch and not other:
                     return self._send(400, {"error": "답하지 않은 질문이 있습니다"})
@@ -3145,6 +3166,10 @@ class Handler(BaseHTTPRequestHandler):
                 devlog.start()
                 self._dev = {"sess": sess, "kind": "answer", "text": json.dumps({"questions": questions, "answers": answers},
                                                                               ensure_ascii=False)}
+            if gr:
+                upd = dict(gr.input, answers=gate.ask_answers(questions, answers))
+                if gate.decide(gr.id, gate.allow(upd)):
+                    return self._send(200, {"ok": True, "message": "답을 보냈습니다"})
             handle, err = terminal_target(conn, sess)
             if not handle:
                 return self._send(409, {"error": err})
@@ -3301,6 +3326,27 @@ class Handler(BaseHTTPRequestHandler):
                         conn.execute("UPDATE sessions SET state=?, state_detail=NULL, state_at=? WHERE session_id=? AND state='waiting'",
                                      (st, store.now(), sess["session_id"]))
                 return self._send(200 if ok else 409, {"ok": True, "message": msg} if ok else {"error": msg})
+            # 확인 창 통로: 훅이 권한 확인·계획 승인을 기다리고 있으면 그 내용으로 보이고 고른다(화면을 읽지 않는다)
+            gr = gate.live(sess["session_id"], tools=None)
+            if gr and gr.tool != "AskUserQuestion":
+                if method == "GET" or gr.opts is None:
+                    labels = None
+                    if gr.tool == "ExitPlanMode":   # 계획 승인 창의 선택지는 설정마다 달라 이름만 화면에서(뜻으로 풀어 훅으로 답한다)
+                        tg0 = focus.target_of(sess)
+                        pv = focus.prompt_view(tg0) if tg0 else None
+                        labels = [o["label"] for o in (pv or {}).get("options") or []]
+                    v = gate.view(gr, labels)
+                    if method == "GET":
+                        return self._send(200, {"prompt": v, "dialog": None})
+                d = gate.pick(gr, int(body.get("n") or 0), body.get("label") or None)
+                if d is None:
+                    return self._send(409, {"error": "창이 바뀌었습니다 — 다시 골라 주세요"})
+                if not gate.decide(gr.id, d):
+                    return self._send(409, {"error": "창이 이미 닫혔습니다(터미널에서 답했을 수 있습니다)"})
+                if d["behavior"] == "deny":   # 거절하면 Claude Code 는 그 턴을 끊고 훅을 보내지 않는다 — 「확인 필요」를 걷는다
+                    conn.execute("UPDATE sessions SET state='done', state_detail=NULL, state_at=? WHERE session_id=? AND state='waiting'",
+                                 (store.now(), sess["session_id"]))
+                return self._send(200, {"ok": True, "message": "골랐습니다"})
             handle, err = terminal_target(conn, sess)
             if not handle:
                 return self._send(409 if method == "POST" else 200, {"error": err} if method == "POST" else {"prompt": None})
