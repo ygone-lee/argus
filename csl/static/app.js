@@ -307,7 +307,8 @@ function placeChips(s, full) {
 // ------------------------------------------------------------------ 마크다운
 // 이스케이프된 글 속 로컬 파일 경로(확장자로 끝나는 절대 경로·~/)를 누르면 열리는 링크로.
 // 앞 글자가 단어·/·: 이면 URL 의 일부라 건너뛰고, 뒤의 문장부호·조사는 경로에서 뺀다. <폴더>·* 같은 자리표시 경로는 제외
-const PATH_RE = /(?<![\w\/:.~-])((?:~|\/(?:Users|private|var|tmp|Volumes|opt|Applications))\/[^\s<>"'`|&*]*?\.[A-Za-z0-9]{1,8})(?=[.,:;!?]*(?:$|[\s<>"'`|&)\]}]|[가-힣]))/g;
+// 확장자에는 영문자가 하나는 있어야 한다 — 「대사1.1배.mp4」의 「.1」을 확장자로 보고 「…대사1.1」에서 끊던 것
+const PATH_RE = /(?<![\w\/:.~-])((?:~|\/(?:Users|private|var|tmp|Volumes|opt|Applications))\/[^\s<>"'`|&*]*?\.(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{1,8})(?=[.,:;!?]*(?:$|[\s<>"'`|&)\]}]|[가-힣]))/g;
 function linkifyPaths(html) {
   return html.replace(PATH_RE, p => `<a class="fpath" href="#" data-action="open-file" data-path="${p}" title="열기 — 이미지·음성·영상·문서는 기본 앱, HTML 은 브라우저 새 탭 (⌥ 누르고 클릭: Finder 에서 보기)">${p}</a>` +
     `<button class="fpath-reveal" data-action="reveal-file" data-path="${p}" title="Finder 에서 보기">📂</button>`);
@@ -359,7 +360,18 @@ function inline(t) {
   t = t.replace(/(?<![A-Za-z0-9*\\])\*(?![\s*])([^*\n]*?[^\s*])\*(?![A-Za-z0-9*])/g, "<em>$1</em>")
     .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
     .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (m, label, url) => url.includes("\u0000") ? m
-      : hold(`<a class="ext" href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`));
+      : hold(`<a class="ext" href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`))
+    // [이름](/로컬/파일 경로) · (~/…) · (file:///…) · (<빈칸 있는 경로>) — 파일 열기 링크로. 예전엔 http 주소만 링크로 읽어
+    // 경로를 맨 경로 찾기가 잡았고, 「대사1.1배.mp4」처럼 이름 가운데 점이 있으면 「…대사1.1」에서 끊겨 링크가 깨졌다(12-13)
+    .replace(/\[([^\]]+)\]\((?:&lt;)?((?:file:\/\/)?(?:~\/|\/)[^)\n]*?)(?:&gt;)?\)/g, (m, label, p) => {
+      if (p.includes("\u0000")) return m;
+      if (p.startsWith("file://")) {
+        p = p.slice(7);
+        try { p = decodeURI(p).replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); } catch (e) { /* 그대로 */ }
+      }
+      return hold(`<a class="fpath" href="#" data-action="open-file" data-path="${p}" title="${p} — 열기 (⌥ 누르고 클릭: Finder 에서 보기)">${label}</a>` +
+        `<button class="fpath-reveal" data-action="reveal-file" data-path="${p}" title="Finder 에서 보기">📂</button>`);
+    });
   t = linkifyUrls(t, hold);   // [이름](주소) 를 뺀 나머지 맨 주소
   return put(linkifyPaths(t));
 }
