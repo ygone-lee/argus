@@ -4270,8 +4270,14 @@ async function openNewMenu() {
   menu.className = menu.className.replace(/\bnm-kind-\w+/g, "").trim() + " nm-kind-" + kind;
   menu.innerHTML = `
     <div class="ctx-head"><b>새 보드</b></div>
-    <div class="nm-kinds" role="tablist">${[["claude", "✳ Claude Code"]].concat(cx ? [["codex", "◎ Codex"]] : []).concat([["term", "⌨ 터미널"], ["md", "📝 마크다운"]])
+    <div class="nm-kinds" role="tablist">${[["claude", "✳ Claude Code"]].concat(cx ? [["codex", "◎ Codex"]] : []).concat([["term", "⌨ 터미널"], ["md", "📝 마크다운"], ["resume", "↻ 이어 열기"]])
       .map(([k, l]) => `<button type="button" class="nm-kind ${k === kind ? "on" : ""}" data-nm-kind="${k}">${l}</button>`).join("")}</div>
+    <div class="nm-resume">
+      <input class="ctx-note nm-rs-q" placeholder="제목·프로젝트·브랜치로 찾기" spellcheck="false">
+      <div class="nm-rs-list"><div class="muted nm-loading">불러오는 중…</div></div>
+      <div class="muted nm-term-hint">끝난 Claude Code·Codex 세션을 보드 터미널에서 같은 대화로 이어 엽니다(claude --resume · codex resume). 보관한 세션은 보관이 풀립니다</div>
+    </div>
+    <div class="nm-form">
     <label class="nm-label">폴더</label>
     <div class="nm-folders"><div class="muted nm-loading">Orca 프로젝트 불러오는 중…</div></div>
     <input class="ctx-note nm-cwd" placeholder="또는 경로 직접 입력 — /Users/…" value="${esc(last.cwd || "")}" spellcheck="false">
@@ -4296,7 +4302,8 @@ async function openNewMenu() {
     </div>
     <label class="nm-check nm-claude-only" title="claude --worktree — 그 저장소의 .claude/worktrees/ 에 새 워크트리(새 브랜치)를 만들어 거기서 시작합니다. 끄면 고른 폴더에서 그대로"><input type="checkbox" class="nm-wt" checked> 새 워크트리로 시작 <span class="muted">claude -w</span></label>
     <div class="ctx-foot"><span class="muted nm-term-hint"><span class="nm-agent-only">보드 터미널에 띄웁니다 — 칸 머리 「⌨ 터미널」로 터미널을 엽니다</span><span class="nm-term-only">그 폴더에서 셸을 엽니다 — 칸 안이 터미널입니다</span><span class="nm-md-only">그 폴더의 .argus/boards/ 에 .md 로 저장합니다(git 에는 안 올라감)</span></span>
-      <button class="btn primary" data-new-run>만들기</button></div>`;
+      <button class="btn primary" data-new-run>만들기</button></div>
+    </div>`;
   menu.hidden = false;
   placeMenu(menu, $("#newBtn"), "right");
   const cwd = menu.querySelector(".nm-cwd");
@@ -4436,9 +4443,12 @@ $("#newMenu").addEventListener("click", e => {
     const menu = $("#newMenu");
     menu.querySelectorAll(".nm-kind").forEach(b => b.classList.toggle("on", b === k));
     menu.className = menu.className.replace(/\bnm-kind-\w+/g, "").trim() + " nm-kind-" + k.dataset.nmKind;
+    if (k.dataset.nmKind === "resume") { menu.querySelector(".nm-rs-q").focus(); loadResumable(); return; }
     (menu.querySelector(["claude", "codex"].includes(k.dataset.nmKind) ? ".nm-prompt" : ".nm-title") || {}).focus?.();
     return;
   }
+  const rs = e.target.closest("[data-rs-sid]");
+  if (rs) return resumeFromMenu(rs);
   const f = e.target.closest(".nm-folder");
   if (f) {
     const menu = $("#newMenu");
@@ -4447,7 +4457,46 @@ $("#newMenu").addEventListener("click", e => {
     menu.querySelector(".nm-prompt").focus();
   }
 });
-$("#newMenu").addEventListener("input", e => { if (e.target.matches(".nm-cwd")) markFolder($("#newMenu")); });
+$("#newMenu").addEventListener("input", e => {
+  if (e.target.matches(".nm-cwd")) markFolder($("#newMenu"));
+  if (e.target.matches(".nm-rs-q")) { clearTimeout(RESUMABLE.timer); RESUMABLE.timer = setTimeout(loadResumable, 200); }
+});
+// 「↻ 이어 열기」: 끝난 세션 목록(서버 /api/resumable — 최근에 끝난 순)에서 골라 보드 터미널에서 이어 연다
+const RESUMABLE = { timer: 0, seq: 0 };
+async function loadResumable() {
+  const menu = $("#newMenu"), list = menu.querySelector(".nm-rs-list");
+  if (!list) return;
+  const q = menu.querySelector(".nm-rs-q").value.trim(), seq = ++RESUMABLE.seq;
+  let r;
+  try { r = await api("GET", "/api/resumable?q=" + encodeURIComponent(q)); }
+  catch (e) { list.innerHTML = `<div class="muted">불러오지 못했습니다: ${esc(e.message)}</div>`; return; }
+  if (seq !== RESUMABLE.seq) return;   // 그사이 검색어가 바뀌었다
+  list.innerHTML = (r.sessions || []).map(s => {
+    const codexS = s.agent === "codex";
+    const name = s.title || s.last_prompt || s.session_id.slice(0, 8);
+    const meta = [s.project_name || base(s.cwd || ""), s.branch, rel(s.ended_at), s.archived ? "보관됨" : "", s.gone ? "폴더 없음" : ""].filter(Boolean).join(" · ");
+    return `<button type="button" class="nm-rs-row" data-rs-sid="${esc(s.session_id)}" ${s.gone ? "disabled" : ""}
+      title="${esc((s.last_prompt ? "마지막 요청: " + s.last_prompt + "\n" : "") + (s.cwd || ""))}">
+      <span class="nm-rs-agent ${codexS ? "codex" : ""}">${codexS ? "◎" : "✳"}</span>
+      <span class="nm-rs-text"><b>${esc(name)}</b><span class="muted">${esc(meta)}</span></span></button>`;
+  }).join("") || `<div class="muted">${q ? "찾는 세션이 없습니다" : "이어 열 끝난 세션이 없습니다"}</div>`;
+}
+async function resumeFromMenu(row) {
+  if (row.disabled) return;
+  const sid = row.dataset.rsSid;
+  row.disabled = true;
+  $("#newMenu").hidden = true;
+  toast("보드 터미널에서 이어 여는 중…");
+  try {
+    const r = await api("POST", `/api/sessions/${sid}/resume`, {});
+    toast(r.message);
+    S.reveal.add(sid);   // 보관·종료 숨김 설정과 상관없이 칸을 보인다
+    await refreshBoard();
+    await focusCol(sid);
+  } catch (e) {
+    toast("이어 열지 못했습니다: " + e.message);
+  }
+}
 $("#newMenu").addEventListener("keydown", e => {
   if (e.key !== "Enter" || e.shiftKey || imeBusy(e)) return;
   if (e.target.matches(".nm-cwd, .nm-prompt, .nm-title")) { e.preventDefault(); runNewSession(); }

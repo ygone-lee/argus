@@ -31,6 +31,7 @@
     ./argus quit <세션> [--force]    세션 종료 — Claude Code 를 /exit 로 닫고 터미널 탭도 닫는다(작업 중이면 --force 로 멈추고 종료)
     ./argus restart <세션>           세션 다시 시작 — 끄고 보드 터미널에서 같은 대화로 다시 연다(업데이트 반영 · 새 모델이 /model 에 보이게)
     ./argus import <세션>            보드 터미널로 가져오기 — 다른 터미널(Orca·tmux·iTerm2·Ghostty …)에서 도는 세션을 옮기거나 꺼진 세션을 이어 열기
+    ./argus resume [ID앞자리|검색어]   끝난 세션(Claude Code·Codex) 이어 열기 — 인자 없으면 최근에 끝난 목록, 하나로 좁혀지면 보드 터미널에서 같은 대화로 연다
     ./argus restore [--run]          컴퓨터를 끌 때 보드 터미널에서 돌던 세션 목록 · --run 이면 보드 터미널에서 이어 열기
                                     (다시 켠 뒤 보드를 처음 띄울 때 저절로 한다 — 설정 restore_after_reboot)
     ./argus archive <세션>           보드에서 숨기기(세션은 그대로) · ./argus unarchive <세션> 다시 보이기
@@ -802,6 +803,28 @@ def cmd_restore(args):
         print("- %s (%s) — %s" % (r.get("title") or "(제목 없음)", r["session_id"][:8], r.get("message") or ""))
 
 
+def cmd_resume(args):
+    """끝난 세션 이어 열기(보드 새 보드 창의 「↻ 이어 열기」) — 인자 없으면 최근에 끝난 세션 목록,
+    ID 앞자리·검색어를 주면 하나로 좁혀질 때 보드 터미널에서 같은 대화로 이어 연다(claude --resume · codex resume)."""
+    ref = " ".join(a for a in args if a != "--list").strip()
+    rows = api("GET", "/api/resumable?q=" + urllib.parse.quote(ref))["sessions"] if ref else \
+        api("GET", "/api/resumable")["sessions"]
+    exact = [r for r in rows if ref and r["session_id"].startswith(ref)]
+    pick = exact if len(exact) == 1 else rows
+    if "--list" in args or not ref or len(pick) != 1:
+        if ref and not rows:
+            sys.exit("이어 열 끝난 세션 중에 찾지 못했습니다: " + ref)
+        print("이어 열 수 있는 끝난 세션%s %d개 — ./argus resume <ID 앞자리> 로 이어 열기" % (" (「%s」)" % ref if ref else "", len(rows)))
+        for r in rows:
+            print("- %s (%s) · %s · %s%s%s" % (clip(r.get("title") or r.get("last_prompt") or "(제목 없음)", 60), r["session_id"][:8],
+                                             r.get("agent"), r.get("project_name") or "", " · " + ago(r.get("ended_at")) if r.get("ended_at") else "",
+                                             " · 보관됨" if r.get("archived") else "") + (" · ⚠ 폴더 없음" if r.get("gone") else ""))
+        return
+    r = pick[0]
+    d = api("POST", "/api/sessions/%s/resume" % r["session_id"], {"from": ME()}, timeout=120)
+    print("%s (%s) — %s" % (r.get("title") or "(제목 없음)", r["session_id"][:8], d.get("message") or "이어 열었습니다"))
+
+
 def cmd_archive(args, archived=True):
     if not args:
         sys.exit("사용법: ./argus %s <ID앞자리|제목 일부>" % ("archive" if archived else "unarchive"))
@@ -1232,7 +1255,7 @@ def main():
     args = sys.argv[1:]
     cmds = {"sessions": cmd_sessions, "usage": cmd_usage, "session": cmd_session, "search": cmd_search, "timeline": cmd_timeline, "turn": cmd_turn, "inbox": cmd_inbox, "calendar": cmd_calendar,
             "send": cmd_send, "remote": cmd_remote, "shell": cmd_shell, "notes": cmd_notes, "events": cmd_events, "git": cmd_git,
-            "quit": cmd_quit, "restart": cmd_restart, "import": lambda a: cmd_restart(a, False), "restore": cmd_restore, "archive": cmd_archive, "unarchive": lambda a: cmd_archive(a, False), "new": cmd_new, "note": cmd_note,
+            "quit": cmd_quit, "restart": cmd_restart, "import": lambda a: cmd_restart(a, False), "restore": cmd_restore, "resume": cmd_resume, "archive": cmd_archive, "unarchive": lambda a: cmd_archive(a, False), "new": cmd_new, "note": cmd_note,
             "pin": cmd_pin, "unpin": lambda a: cmd_pin(a, False), "rename": cmd_rename, "stop": cmd_stop, "model": cmd_model, "autocompact": cmd_autocompact,
             "perm": cmd_perm, "rewind": cmd_rewind, "ask": cmd_ask, "answer": cmd_answer, "focus": cmd_focus,
             "switch": lambda a: cmd_branch(a, "switch"), "attach": lambda a: cmd_branch(a, "attach"),

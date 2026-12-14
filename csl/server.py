@@ -1545,6 +1545,39 @@ def codex_family(conn, sid):
     return seen
 
 
+def resumable(conn, q="", limit=40):
+    """끝난 세션 중 이어 열 수 있는 것, 최근에 끝난 순. 브레인·에이전트 팀 팀원(팀장이 관리)·대화가 하나도 없는 세션은 뺀다.
+    보관한 것도 넣는다(이어 열면 보관이 풀린다). 폴더가 사라졌으면 gone."""
+    where, args = ["s.state='ended'", "s.team_agent IS NULL", "COALESCE(s.branch_kind, '') != 'team'",
+                   "EXISTS (SELECT 1 FROM turns t WHERE t.session_id=s.session_id)"], []
+    for w in q.split()[:5]:
+        like = "%" + w.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        where.append("(" + " OR ".join("COALESCE(s.%s, '') LIKE ? ESCAPE '\\'" % c
+                                       for c in ("title", "project_name", "cwd", "branch", "session_id")) + ")")
+        args += [like] * 5
+    rows = conn.execute(
+        "SELECT s.session_id, s.agent, s.title, s.project_name, s.cwd, s.branch, s.worktree, s.archived, s.model,"
+        " COALESCE(s.ended_at, s.last_activity) AS ended_at,"
+        " (SELECT t.prompt FROM turns t WHERE t.session_id=s.session_id ORDER BY t.id DESC LIMIT 1) AS last_prompt"
+        " FROM sessions s WHERE " + " AND ".join(where) +
+        " ORDER BY COALESCE(s.ended_at, s.last_activity) DESC LIMIT ?", args + [limit * 2]).fetchall()
+    out = []
+    for r in rows:
+        if brain.is_brain(r["cwd"]):
+            continue
+        d = dict(r)
+        d["agent"] = d["agent"] or "claude"
+        d["last_prompt"] = " ".join(store.unwrap_pasted(d["last_prompt"] or "").split())[:140]
+        if d["last_prompt"].startswith("This is an app-generated request"):
+            continue   # Codex 데스크톱 앱이 제목 짓기 등으로 혼자 만든 대화
+        # Claude Code 는 워크트리가 지워졌어도 저장소 루트에서 이어 연다(resume_dir)
+        d["gone"] = not (resume_dir(conn, d["session_id"], d["cwd"]) if d["agent"] == "claude" else os.path.isdir(d["cwd"] or ""))
+        out.append(d)
+        if len(out) >= limit:
+            break
+    return out
+
+
 def codex_resume(conn, sess):
     sid = sess["session_id"]
     if codex_tab(conn, sess):
@@ -3064,6 +3097,10 @@ class Handler(BaseHTTPRequestHandler):
                     seen.add(p)
                     recent.append(p)
             return self._send(200, {"projects": projects, "recent": recent[:12]})
+        if method == "GET" and path == "/api/resumable":
+            # 이어 열 수 있는 끝난 세션(Claude Code·Codex) — 새 보드 창의 「↻ 이어 열기」. q: 제목·프로젝트·폴더·브랜치·ID 앞자리
+            q = (query.get("q") or [""])[0].strip()[:200]
+            return self._send(200, {"sessions": resumable(conn, q)})
 
         m = re.fullmatch(r"/api/sessions/([\w\-]+)/ask-check", path)
         if m and method == "POST":

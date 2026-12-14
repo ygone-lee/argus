@@ -7,7 +7,7 @@ const I18N_LANGS = { ko: "한국어", ja: "日本語", en: "English" };
 const BROWSER_LANG = (() => { const l = (navigator.languages || [navigator.language || ""]).join(",").toLowerCase(); const first = l.split(",").map(x => x.slice(0, 2)).find(x => x === "ko" || x === "ja" || x === "en"); return first || "en"; })();
 const LANG = (() => { try { return JSON.parse(localStorage.getItem("csl.lang")) || BROWSER_LANG; } catch (e) { return BROWSER_LANG; } })();
 const I18N_SKIP = ".col-term, .tp-tabs, .md, .bubble, .col-title, .title-text, .rename-input, .col-recap, .recap-clamp, .steps, .tdetail, .mid-text, " +
-  ".ib-summary, .ib-rec b, .ib-rec .muted, .ib-meta b, .ib-prompt, .ask-qhead, .ask-opt b, .ask-opt .muted, .nm-folder b, " +
+  ".ib-summary, .ib-rec b, .ib-rec .muted, .ib-meta b, .ib-prompt, .ask-qhead, .ask-opt b, .ask-opt .muted, .nm-folder b, .nm-rs-text b," +
   ".note-text, .daily-body, .sr-text, .sr-title, .sr-scope, .msg-notice .muted, .notice-sum, .ib-target, #langSel, " +
   ".chip.proj, .pm-name, .pc-name, .cmp-text, .note-input, .ctx-note, .nm-prompt, textarea, script, style, code, pre, " +
   // 카드 보기·곁질문·활동·인박스 칸반·카드 기록·카드 대화의 사용자 내용
@@ -306,6 +306,15 @@ const I18N_ROWS = [
   ["요약할 때 남길 말(선택) — 예: 지금 고치는 버그와 남은 할 일 위주로", "要約で残したいこと(任意) — 例: 今直しているバグと残りのやることを中心に", "What to keep (optional) — e.g. focus on the bug being fixed and what's left"],
   ["Enter 로 실행 · 남길 말은 한 줄로 보냅니다", "Enter で実行・残したいことは 1 行で送ります", "Enter to run · the note is sent as one line"], ["컴팩트", "コンパクト", "Compact"],
   ["작업 중에는 할 수 없습니다 — 끝난 뒤에 해 주세요", "作業中はできません — 終わってからにしてください", "Not while working — try after it finishes"], ["확인 필요 상태입니다 — 터미널에서 먼저 답해 주세요", "要確認の状態です — 先にターミナルで答えてください", "Needs you — answer in the terminal first"],
+  // 새 보드 창의 「↻ 이어 열기」(끝난 세션 이어 열기)
+  ["↻ 이어 열기", "↻ 再開", "↻ Resume"], ["제목·프로젝트·브랜치로 찾기", "タイトル・プロジェクト・ブランチで検索", "Search by title, project or branch"],
+  ["끝난 Claude Code·Codex 세션을 보드 터미널에서 같은 대화로 이어 엽니다(claude --resume · codex resume). 보관한 세션은 보관이 풀립니다",
+    "終了した Claude Code・Codex セッションをボードのターミナルで同じ会話として再開します(claude --resume・codex resume)。アーカイブ済みのセッションはアーカイブが解除されます",
+    "Reopens an ended Claude Code or Codex session as the same conversation in the board terminal (claude --resume · codex resume). Archived sessions are unarchived"],
+  ["찾는 세션이 없습니다", "該当するセッションがありません", "No matching sessions"], ["이어 열 끝난 세션이 없습니다", "再開できる終了済みセッションはありません", "No ended sessions to resume"],
+  ["보관됨", "アーカイブ済み", "archived"], ["폴더 없음", "フォルダなし", "folder missing"],
+  ["보드 터미널에서 이어 여는 중…", "ボードのターミナルで再開しています…", "Resuming in the board terminal…"],
+  ["이어 열지 못했습니다: {*}", "再開できませんでした: {*}", "Couldn't resume: {*}"], ["불러오지 못했습니다: {*}", "読み込めませんでした: {*}", "Couldn't load: {*}"],
   // 자동 컴팩트 시점(/autocompact)
   ["자동 컴팩트까지 {}%", "自動コンパクトまで {}%", "{}% to auto-compact"], ["{} / {} 토큰 · 창 {}", "{} / {} トークン・ウィンドウ {}", "{} / {} tokens · window {}"],
   ["자동 컴팩트까지 {}% · {} / {} 토큰 (창 {})", "自動コンパクトまで {}%・{} / {} トークン(ウィンドウ {})", "{}% to auto-compact · {} / {} tokens (window {})"],

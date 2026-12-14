@@ -1042,7 +1042,7 @@ button.ctx-chip:hover { box-shadow: 0 0 0 1px var(--border-strong) inset; color:
   color: var(--text-2); font: inherit; font-size: calc(12.5px * var(--fs, 1)); font-weight: 600; white-space: nowrap; cursor: pointer;
 }
 .new-btn:hover { color: var(--text); border-color: var(--accent); }
-.new-menu { width: 380px; }
+.new-menu { width: 460px; max-width: calc(100vw - 32px); }
 .nm-label { display: block; margin: 8px 0 4px; font-size: calc(12px * var(--fs, 1)); font-weight: 600; color: var(--text-2); }
 .nm-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .nm-pair .nm-model { width: 100%; }
@@ -2116,6 +2116,22 @@ li.note.q-after { box-shadow: inset 0 -2px 0 var(--accent); }
 .nm-kind-codex .nm-board-only, .nm-kind-codex .nm-md-only, .nm-kind-codex .nm-term-only, .nm-kind-codex .nm-claude-only,
 .nm-kind-claude .nm-codex-only, .nm-kind-term .nm-codex-only, .nm-kind-md .nm-codex-only,
 .nm-kind-term .nm-agent-only, .nm-kind-md .nm-agent-only { display: none !important; }
+/* ↻ 이어 열기: 끝난 세션 목록 — 그 탭일 때만 보이고, 그때는 새로 만들기 칸을 숨긴다 */
+.new-menu:not(.nm-kind-resume) .nm-resume, .nm-kind-resume .nm-form { display: none !important; }
+.nm-rs-q { width: 100%; margin-bottom: 6px; }
+.nm-rs-list { display: flex; flex-direction: column; gap: 2px; max-height: 360px; overflow-y: auto; margin-bottom: 6px; }
+.nm-rs-row {
+  display: flex; align-items: flex-start; gap: 8px; width: 100%; padding: 6px 8px; border: 1px solid transparent; border-radius: 7px;
+  background: transparent; color: var(--text); font: inherit; font-size: calc(12.5px * var(--fs, 1)); text-align: left; cursor: pointer;
+}
+.nm-rs-row:hover:not(:disabled) { background: var(--surface-hover); }
+.nm-rs-row:disabled { opacity: .5; cursor: default; }
+.nm-rs-agent { flex: none; width: 1.2em; text-align: center; color: var(--accent); }
+.nm-rs-agent.codex { color: var(--text); }
+.nm-rs-text { display: flex; flex-direction: column; min-width: 0; }
+.nm-rs-text b, .nm-rs-text .muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nm-rs-text b { font-weight: 600; }
+.nm-rs-text .muted { font-size: calc(11.5px * var(--fs, 1)); }
 /* 에이전트 표시: Codex 세션 칸·카드 */
 .chip.agent-chip { font-weight: 700; letter-spacing: .01em; }
 .chip.agent-chip.codex { background: color-mix(in srgb, var(--text) 10%, transparent); color: var(--text); }
