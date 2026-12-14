@@ -136,8 +136,35 @@ def fork_origin(path):
 _REQ = re.compile(r"^## My request(?: for Codex)?:\s*\n", re.M)
 
 
+# Codex 가 질문 창(request_user_input)에 단 답을 대화에 넣는 모양 — 태그 안에 [{questionItemId, question, answer}] JSON.
+# 그대로 두면 칸에 태그·JSON 이 보인다(12-12) → 「Q. 질문 / A. 답」으로
+_QREPLY = re.compile(r"<send_user_message_question_reply>\s*(.*?)\s*</send_user_message_question_reply>", re.S)
+
+
+def _answer_text(a):
+    if isinstance(a, list):
+        return ", ".join(_answer_text(x) for x in a)
+    if isinstance(a, dict):
+        return _answer_text(a.get("answer") or a.get("label") or a.get("text") or a.get("value") or "")
+    return str(a if a is not None else "").strip()
+
+
+def _question_reply(m):
+    try:
+        items = json.loads(m.group(1))
+    except ValueError:
+        return m.group(0)
+    out = []
+    for it in items if isinstance(items, list) else [items]:
+        if not isinstance(it, dict):
+            continue
+        q, a = " ".join(str(it.get("question") or "").split()), _answer_text(it.get("answer", it.get("answers")))
+        out.append(("Q. %s\n" % q if q else "") + "A. " + a)
+    return "\n\n".join(out) or m.group(0)
+
+
 def clean_prompt(text):
-    """데스크톱 앱이 붙이는 머리말(첨부 파일 목록·참고 대화)을 떼고 사용자가 쓴 요청만."""
+    """데스크톱 앱이 붙이는 머리말(첨부 파일 목록·참고 대화)을 떼고 사용자가 쓴 요청만. 질문 창 답(태그·JSON)은 「Q. / A.」로."""
     if not text:
         return text
     m = None
@@ -145,6 +172,8 @@ def clean_prompt(text):
         pass
     if m:
         text = text[m.end():]
+    if "<send_user_message_question_reply>" in text:
+        text = _QREPLY.sub(_question_reply, text)
     return text.strip()
 
 
