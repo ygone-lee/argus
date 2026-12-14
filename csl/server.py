@@ -1067,7 +1067,7 @@ def run_recap(conn, sess):
     if cx:
         tg = codex_tab(conn, sess)
         if not tg:
-            return 409, {"error": "Codex 가 도는 터미널을 찾지 못했습니다"}
+            return 409, {"error": codex_no_tab(sess)}
     else:
         tg, err = terminal_target(conn, sess)
         if not tg:
@@ -1263,10 +1263,30 @@ def refresh_usage(conn):
 
 
 def codex_tab(conn, sess):
-    """그 Codex 세션의 codex 가 돌고 있는 터미널 Target 또는 None. 찾으면 이 요청이 끝날 때까지 잡아 둔다."""
+    """그 Codex 세션의 codex 가 돌고 있는 터미널 Target 또는 None. 찾으면 이 요청이 끝날 때까지 잡아 둔다.
+    그 탭이 읽기 전용(다른 앱이 대화를 쥐고 있음 — codex_held)이면 None: 앱의 대화처럼 보내기는 codex queue 로, 조작은 막는다."""
     conn.commit()
     tg = codex.tab_of(sess)
+    if tg and codex.held(tg):
+        return None
     return tg if tg and _hold_terminal(tg) else None
+
+
+def codex_held(sess):
+    """보드 터미널 등 그 세션의 codex 탭이 「This conversation is open in another app」로 읽기 전용인지 — Codex 앱이 그 대화를
+    쥐고 있다. 앱에서 닫고 그 터미널에서 R 을 누르면 풀린다."""
+    tg = codex.tab_of(sess)
+    return bool(tg and codex.held(tg))
+
+
+HELD_MSG = "Codex 앱이 이 대화를 열고 있어 보드 터미널은 읽기 전용입니다 — 앱에서 대화를 닫고 그 터미널에서 R 을 눌러 주세요"
+
+
+def codex_no_tab(sess, default="Codex 가 도는 터미널을 찾지 못했습니다", app="Codex 앱의 대화는 앱에서 해 주세요"):
+    """codex_tab 이 None 일 때의 오류 문구."""
+    if codex_held(sess):
+        return HELD_MSG
+    return app if codex.desktop_session(sess) else default
 
 
 def watch_from_brain(conn, body, target_sid, text):
@@ -1303,7 +1323,7 @@ def codex_send(conn, sess, body):
         watch_from_brain(conn, body, sess["session_id"], text)
         msg = "보냈습니다" if sess["state"] != "working" else "보냈습니다 · 작업 중이라 Codex 가 이어서 처리합니다"
         return 200, {"ok": True, "message": msg, "stages": [], "images": len(paths)}
-    desktop = codex.desktop_session(sess)
+    desktop = codex.desktop_session(sess) or codex_held(sess)   # 읽기 전용 탭이면 대화를 쥔 앱으로
     if not desktop and not codex.is_running(sess):
         # 터미널 CLI 세션인데 codex 가 꺼져 있다 — 보드가 「새 탭에서 이어 열기」를 묻는다
         return 409, {"error": "Codex 가 실행 중이 아닙니다", "resume": True}
@@ -1325,8 +1345,7 @@ def codex_model(conn, sess, model, effort):
         return 400, {"error": "모르는 모델입니다"}
     tg = codex_tab(conn, sess)
     if not tg:
-        return 409, {"error": "Codex 앱의 대화는 앱에서 바꿔 주세요" if codex.desktop_session(sess)
-                     else "Codex 가 도는 터미널을 찾지 못했습니다"}
+        return 409, {"error": codex_no_tab(sess, app="Codex 앱의 대화는 앱에서 바꿔 주세요")}
     ok, msg = codex.set_model_effort(tg, model, effort)
     if not ok:
         return 502, {"error": msg}
@@ -1346,7 +1365,7 @@ def codex_new_chat(conn, sess, cmd):
     직접: 보내고 새 세션 ID 를 읽어 빈 칸을 만들고, 이전 대화는 Claude Code 의 /clear 처럼 「종료(clear)」로 둔다."""
     tg = codex_tab(conn, sess)
     if not tg:
-        return 409, {"error": "Codex 가 도는 터미널을 찾지 못했습니다"}
+        return 409, {"error": codex_no_tab(sess)}
     if sess["state"] in ("working", "waiting") or codex.busy(tg):
         return 409, {"error": "작업 중에는 새 대화를 시작하지 않습니다 — 끝난 뒤에"}
     ok, err = codex.paste(tg, "/" + cmd)
@@ -1377,8 +1396,7 @@ def codex_interrupt(conn, sess):
         return 409, {"error": "작업 중이 아닙니다"}
     tg = codex_tab(conn, sess)
     if not tg:
-        return 409, {"error": "Codex 앱의 대화는 앱에서 멈춰 주세요" if codex.desktop_session(sess)
-                     else "Codex 가 도는 터미널을 찾지 못했습니다"}
+        return 409, {"error": codex_no_tab(sess, app="Codex 앱의 대화는 앱에서 멈춰 주세요")}
     if not tg.terminal.write(tg.handle, "\x1b"):   # Codex 의 중단 키(Esc)
         return 502, {"error": "중단 키를 보내지 못했습니다"}
     stopped = False
@@ -1584,8 +1602,8 @@ def resumable(conn, q="", limit=40):
 
 def codex_resume(conn, sess):
     sid = sess["session_id"]
-    if codex_tab(conn, sess):
-        return 409, {"error": "이미 터미널에서 실행 중입니다"}
+    if codex.tab_of(sess):   # 읽기 전용(앱이 쥐고 있음)인 탭도 — 또 열면 같은 대화의 탭이 둘이 된다
+        return 409, {"error": HELD_MSG if codex_held(sess) else "이미 터미널에서 실행 중입니다"}
     # 같은 가족(원본·갈래)이 열려 있는 탭이 있으면 그 탭에서 /resume <id> 로 바꾼다 — Codex 공유 데몬은 그 탭이 연 적 있는
     # 대화를 계속 잡고 있어, 새 탭에서 열면 「다른 앱에서 열려 있음(읽기 전용)」이 된다
     for other in codex_family(conn, sid) - {sid}:
@@ -1619,12 +1637,19 @@ def codex_resume(conn, sess):
                  " state_detail=CASE WHEN state='ended' THEN NULL ELSE state_detail END, ended_at=NULL,"
                  " archived=0 WHERE session_id=?", (json.dumps(term), sid))
     conn.commit()
-    ready, end = False, time.time() + 25
+    ready, held, end = False, False, time.time() + 25
     while time.time() < end:   # 입력창(›)이 뜰 때까지 — 그래야 이어서 보낸 글이 들어간다
-        if any(line.startswith("› ") for line in tg.terminal.screen(tg.handle)):
+        screen = tg.terminal.screen(tg.handle)
+        if any(codex.OPEN_ELSEWHERE in line for line in screen):
+            held = True   # 다른 앱(Codex 앱·다른 탭)이 그 대화를 쥐고 있다 — 거기서 닫고 R
+            break
+        if any(line.startswith("› ") for line in screen):
             ready = True
             break
         time.sleep(0.5)
+    if held:
+        return 200, {"ok": True, "ready": False, "held": True, "handle": tg.handle,
+                     "message": "Codex 앱이 이 대화를 열고 있습니다 — 앱에서 대화를 닫은 뒤 보드 터미널에서 R 을 눌러 주세요"}
     return 200, {"ok": True, "ready": ready, "handle": tg.handle,
                  "message": "보드 터미널에서 이어 열었습니다" if ready else "보드 터미널에서 여는 중입니다 — 터미널에 선택 창이 떠 있으면 먼저 골라 주세요"}
 
@@ -1665,8 +1690,14 @@ def codex_import(conn, sess, body):
 def _codex_import(conn, sess, body):
     """보드 터미널로 가져오기: Orca·tmux 에서 도는 Codex 를 끝내고(/quit) 보드 터미널에서 같은 대화로 이어 연다(codex resume).
     보드가 키를 넣을 수 없는 터미널(iTerm2 등)이면 그 codex 프로세스에 종료 신호를, 꺼져 있으면 바로 이어 연다. restart: 보드 터미널 것도 다시."""
+    if codex_held(sess):
+        return 409, {"error": "이미 보드 터미널에 열어 두었습니다 — " + HELD_MSG.split(" — ")[1]}
     if codex.desktop_session(sess):
-        return 409, {"error": "Codex 앱의 대화는 보드 터미널로 옮기지 않습니다 — 앱에서 이어 가 주세요"}
+        # Codex 앱의 대화: 앱을 끌 수는 없으니 보드 터미널에서 이어 열기만 한다. 앱이 아직 그 대화를 쥐고 있으면
+        # Codex 가 「open in another app — Close it there and press R」로 막아 준다(둘이 같은 대화에 쓰지 않는다)
+        if sess["state"] in ("working", "waiting"):
+            return 409, {"error": "Codex 앱에서 작업 중이거나 확인을 기다리는 대화입니다 — 끝난 뒤 가져와 주세요"}
+        return codex_resume(conn, dict(sess, state="ended"))
     tg = codex_tab(conn, sess)
     if tg and tg.terminal.name == "web" and not body.get("restart"):
         return 409, {"error": "이미 보드 터미널에서 돌고 있습니다"}
@@ -1995,7 +2026,9 @@ def list_state(conn, days, show_archived):
             # Codex: CLI 는 훅이 적은 codex 프로세스, 데스크톱 스레드는 앱이 떠 있는지. 보드 터미널에서 띄웠으면 그 탭이 살아 있는지
             s["running"] = codex.is_running(s, cx_pids, cx_desktop) or bool(
                 handle and (tg.terminal.info(handle) or {}).get("agent") == "codex")
-            s["desktop"] = "codex_desktop" in (s.get("terminal") or "")
+            # 대화를 Codex 앱이 쥐고 있다 — 앱의 대화, 또는 보드 터미널에 열었지만 「open in another app」로 읽기 전용인 탭
+            s["cx_held"] = bool(handle and codex.held(tg))
+            s["desktop"] = "codex_desktop" in (s.get("terminal") or "") or s["cx_held"]
             s["remote"] = None
         else:
             s["running"] = running is None or s["session_id"] in running
@@ -3314,7 +3347,7 @@ class Handler(BaseHTTPRequestHandler):
                 tg = codex_tab(conn, sess)
                 if not tg:
                     return self._send(409 if method == "POST" else 200,
-                                      {"error": "Codex 탭을 찾지 못했습니다"} if method == "POST" else {"prompt": None})
+                                      {"error": codex_no_tab(sess)} if method == "POST" else {"prompt": None})
                 if method == "GET":
                     return self._send(200, {"prompt": codex.approval_view(tg)})
                 ok, msg = codex.answer_approval(tg, int(body.get("n") or 0), body.get("label") or "")
@@ -3776,8 +3809,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(404, {"error": "no session"})
             tg = codex_tab(conn, sess)
             if not tg:
-                return self._send(409, {"error": "Codex 앱의 대화는 앱에서 해 주세요" if codex.desktop_session(sess)
-                                        else "Codex 가 도는 터미널을 찾지 못했습니다"})
+                return self._send(409, {"error": codex_no_tab(sess)})
             if body.get("cancel"):
                 codex.cancel(tg)
                 return self._send(200, {"ok": True})
@@ -3802,7 +3834,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(409, {"error": "작업 중에는 가를 수 없습니다 — 끝난 뒤에"})
             tg = codex_tab(conn, sess)
             if not tg:
-                return self._send(409, {"error": "Codex 가 도는 터미널을 찾지 못했습니다"})
+                return self._send(409, {"error": codex_no_tab(sess)})
             ok, msg = codex.fork(tg, bool(body.get("worktree")))
             if not ok:
                 return self._send(502, {"error": msg})
@@ -3859,7 +3891,7 @@ class Handler(BaseHTTPRequestHandler):
                 # Codex: /permissions 창에서 고른다(auto=Approve for me · default · bypassPermissions=Full Access · readonly)
                 ctg = codex_tab(conn, sess)
                 if not ctg:
-                    return self._send(409, {"error": "Codex 탭을 찾지 못했습니다"})
+                    return self._send(409, {"error": codex_no_tab(sess)})
                 ok, msg = codex.set_perm(ctg, body.get("mode"), sess["session_id"])
                 return self._send(200 if ok else 409, {"ok": True, "mode": body.get("mode"), "label": msg} if ok else {"error": msg})
             tg, err = terminal_target(conn, sess)

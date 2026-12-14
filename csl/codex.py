@@ -109,6 +109,10 @@ def thread_of(tid):
     return got[0] if got else None
 
 
+# 대화를 다른 앱(Codex 앱·다른 codex 화면)이 쥐고 있을 때 codex resume 화면에 뜨는 문구(0.177) — 거기서 닫고 R 을 누르면 이어진다
+OPEN_ELSEWHERE = "open in another app"
+
+
 def is_desktop(th):
     """데스크톱 앱(또는 VS Code 확장)에서 연 스레드 — 터미널이 없다. 0.167 부터 CLI 스레드도 source 가 vscode 로
     찍힐 수 있어 만든 곳(originator: codex-tui·codex_exec …)을 먼저 본다."""
@@ -1028,6 +1032,12 @@ def tab_of(sess):
         return None
     info = tg.terminal.info(tg.handle) or {}
     return tg if info.get("agent") == "codex" or (info.get("agent") is None and is_running(sess)) else None
+
+
+def held(tg):
+    """그 탭의 codex 가 「This conversation is open in another app」로 읽기 전용인지 — 다른 앱(Codex 앱)이 대화를 쥐고 있다.
+    이때 보낸 글·명령은 Codex 가 받지 않는다(「read-only or unavailable; no operation was sent」)."""
+    return any(OPEN_ELSEWHERE in line for line in tg.terminal.screen(tg.handle))
 
 
 def busy(tg):

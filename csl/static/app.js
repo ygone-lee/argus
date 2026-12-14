@@ -873,9 +873,11 @@ function matches(s) {
 S.reveal = new Set();
 // 보드 터미널 밖(Orca·tmux·iTerm2·백그라운드 …)에서 도는 세션이면 { where, note }, 아니면 null(종료·브레인·보드 터미널)
 function elsewhere(s) {
+  // 보드 터미널에 열었지만 Codex 앱이 대화를 쥐고 있어 읽기 전용(「open in another app」) — 보내기는 앱의 대화로, 조작은 풀린 뒤에
+  if (isCodex(s) && s.cx_held && s.state !== "ended") return { where: "Codex 앱이 열고 있음", note: "앱에서 이 대화를 닫고 칸의 터미널에서 R 을 누르면 보드에서 이어집니다 · 그전엔 보내기는 앱의 대화로", nobtn: true };
   if (s.term_web || s.brain || s.state === "ended" || s.archived || isImporting(s)) return null;
   if (isCodex(s)) {   // Codex: 앱의 대화·다른 터미널은 보내면 Codex 가 그 대화에 넣어 준다(codex queue) — 가져오기 없음
-    if (s.desktop) return { where: "Codex 앱", note: "보내면 앱의 그 대화로 들어갑니다", nobtn: true };
+    if (s.desktop) return { where: "Codex 앱", note: "보내면 앱의 그 대화로 들어갑니다 · 터미널·모델·권한은 가져온 뒤에" };
     if (s.running === false) return { where: "꺼진 세션", note: "Codex 가 돌고 있지 않습니다", btn: "⇄ 이어 열기" };
     return { where: s.term_label || "다른 터미널", note: "보드 밖에서 도는 Codex — 보내면 그 대화에 들어갑니다" };
   }
@@ -3207,10 +3209,10 @@ function openColMenu(btn) {
   }
   if (isCodex(s)) {   // Codex: 원격·목표·가져오기(Claude Code 기능) 없이
     const off = s.state === "ended" || s.running === false;
-    const canImport = !s.desktop && (!s.term_web || off);
+    const canImport = !s.term_web || off;   // Codex 앱의 대화도 — 앱이 쥐고 있으면 Codex 가 「앱에서 닫고 R」로 막아 준다
     menu.innerHTML = `
       <button class="cm-item" data-cm="archive">🗄 ${s.archived ? "보관 해제" : "보관"} <span class="muted">${s.archived ? "" : "보드에서 숨기기"}</span></button>
-      ${canImport ? `<button class="cm-item" data-cm="import">⇄ 보드 터미널로 가져오기 <span class="muted">${off ? "이어 열기" : "다른 터미널에서 옮기기"}</span></button>` : ""}
+      ${canImport ? `<button class="cm-item" data-cm="import">⇄ 보드 터미널로 가져오기 <span class="muted">${off ? "이어 열기" : s.desktop ? "Codex 앱에서 옮기기" : "다른 터미널에서 옮기기"}</span></button>` : ""}
       ${s.term_web && !off ? `<button class="cm-item" data-cm="restart">↻ 세션 다시 시작 <span class="muted">업데이트 반영 · 같은 대화로</span></button>` : ""}
       ${s.state !== "ended" && !s.desktop ? `<button class="cm-item danger" data-cm="quit">⏻ 세션 종료 <span class="muted">Codex 를 닫고(/quit) 터미널 탭도 닫기</span></button>` : ""}
       <button class="cm-item" data-cm="pin">📌 ${pinOf(s) ? "고정 풀기" : "맨 앞에 고정"} <span class="muted">P</span></button>
@@ -3299,6 +3301,7 @@ $("#colMenu").addEventListener("click", async e => {
     const busy = ["working", "waiting"].includes(displayState(s));
     const live = s.state !== "ended" && s.running !== false;
     const how = !live ? "보드 터미널에서 이 대화를 이어 엽니다(codex resume)."
+      : s.desktop ? "보드 터미널에서 이 대화를 이어 엽니다(codex resume). Codex 앱이 아직 이 대화를 열고 있으면 터미널에 「open in another app」이 뜹니다 — 앱에서 대화를 닫고 보드 터미널에서 R 을 누르면 이어집니다. 그 뒤로는 앱이 아니라 보드에서 이어 가 주세요."
       : ["orca", "tmux"].includes(s.term_name) ? "지금 터미널에서 Codex 를 끝내고(/quit) 보드 터미널에서 같은 대화로 다시 엽니다(codex resume). 그 터미널 탭은 셸로 남습니다."
       : "그 터미널의 Codex 를 끝내고(종료 신호) 보드 터미널에서 같은 대화로 다시 엽니다(codex resume). 그 터미널 탭은 셸로 남습니다.";
     item.outerHTML = `<div class="cm-confirm">
@@ -3366,11 +3369,18 @@ $("#colMenu").addEventListener("click", async e => {
     S.uiVer++;
     renderBoard();
     const stop = menu.querySelector('input[name="cmStopTasks"]');
-    try { toast((await api("POST", `/api/sessions/${sid}/import`, { stop_tasks: !!(stop && stop.checked) })).message); }
-    catch (err) { S.importing.delete(sid); toast(err.message); }
+    let held = false;
+    try {
+      const r = await api("POST", `/api/sessions/${sid}/import`, { stop_tasks: !!(stop && stop.checked) });
+      held = !!r.held;
+      toast(r.message);
+    } catch (err) { S.importing.delete(sid); toast(err.message); }
     Object.assign(job, { done: true, at: Date.now() });
     S.uiVer++;
-    return refresh(sid);
+    await refresh(sid);
+    // Codex 앱이 대화를 쥐고 있어 터미널의 codex 가 「앱에서 닫고 R」을 기다린다 — 그 화면을 칸 안에 띄워 둔다
+    if (held && !TERM.open.has(sid)) toggleTerm(sid);
+    return;
   }
   if (item.dataset.cm === "quit-yes") {
     toast("종료하는 중…");
@@ -5014,7 +5024,7 @@ function modelChip(s, d) {
     const label = [cxModelName(s.model), s.effort].filter(Boolean).join(" · ");
     const can = d !== "ended" && !s.desktop && s.running !== false;
     return `<button class="model-chip ${can ? "" : "ro"}" ${can ? `data-action="model-menu" data-sid="${esc(s.session_id)}"` : "disabled"}
-      title="Codex 모델 · 추론 단계${can ? " — 눌러서 바꾸기(이 세션만)" : ""}">${esc(label)}${can ? " ▾" : ""}</button>`;
+      title="Codex 모델 · 추론 단계${can ? " — 눌러서 바꾸기(이 세션만)" : s.cx_held ? " — Codex 앱이 이 대화를 열고 있어 지금은 못 바꿉니다. 앱에서 닫고 칸의 터미널에서 R 을 누른 뒤에 여기서 바꿉니다" : s.desktop ? " — Codex 앱의 대화는 앱에서 바꾸거나, ⋮ 「보드 터미널로 가져오기」 뒤에 여기서 바꿉니다" : ""}">${esc(label)}${can ? " ▾" : ""}</button>`;
   }
   const label = [modelName(s.model), s.effort].filter(Boolean).join(" · ");
   const can = d !== "ended";
