@@ -819,8 +819,9 @@ def is_busy(t):
     return any(_BUSY.search(ln) for ln in lines[max(0, top - 6):top])
 
 
-_DIALOG_FOOT = re.compile(r"Enter to (?:confirm|select)|Esc to cancel")
-_WINDOW_FOOT = re.compile(r"Enter to (?:confirm|select|continue)|Esc to (?:cancel|close|continue)")
+# 2.1.346 부터 안내 줄이 소문자다(「enter to select · esc to cancel」) — 대소문자를 가리지 않는다
+_DIALOG_FOOT = re.compile(r"Enter to (?:confirm|select)|Esc to cancel", re.I)
+_WINDOW_FOOT = re.compile(r"Enter to (?:confirm|select|continue)|Esc to (?:cancel|close|continue)", re.I)
 
 
 def _dialog_block(lines):
@@ -882,7 +883,7 @@ _BTW_FOOT = "Esc to close"
 def _btw_view(lines, question):
     """(다 썼는지, 답 글 또는 None). 곁질문 창이 아니면 (False, None)."""
     lines = [ln.replace("\xa0", " ").rstrip() for ln in lines]
-    foot = next((i for i in range(len(lines) - 1, -1, -1) if _BTW_FOOT in lines[i] and "/btw" not in lines[i]), None)
+    foot = next((i for i in range(len(lines) - 1, -1, -1) if _BTW_FOOT.lower() in lines[i].lower() and "/btw" not in lines[i]), None)
     if foot is None:
         return False, None
     # 안내 줄이 터미널 폭보다 길면 두세 줄로 꺾인다(지난 곁질문이 있으면 「x to clear history」까지 붙어 길어진다) —
@@ -1234,7 +1235,7 @@ def _plain_menu(lines):
     """번호 없는 선택 창(첫 실행의 폴더 신뢰 등 — 실측 v2.1.317):
        「 Quick safety check: … / ❯ No, exit /   Yes, I trust this folder / Enter to confirm · Esc to cancel」
     커서(❯) 줄과 그 위아래로 같은 들여쓰기(커서 자리만큼 안쪽)인 줄들이 선택지다. 없으면 None."""
-    foot = next((i for i in range(len(lines) - 1, -1, -1) if _MENU_FOOT in lines[i]), None)
+    foot = next((i for i in range(len(lines) - 1, -1, -1) if _MENU_FOOT.lower() in lines[i].lower()), None)
     if foot is None:
         return None
     cur = [i for i in range(foot) if lines[i].lstrip().startswith("❯ ")]
@@ -1342,9 +1343,13 @@ def set_permission_mode(t, target):
 #   다중 선택  숫자 → 체크 토글(커서는 그대로), 맨 아래 「Submit」 줄에서 Enter → 다음 질문 또는 검토 화면
 #   직접 입력  「Type something」 줄에 커서를 두고 글자를 치면 그 줄에 들어간다(단일 선택은 숫자로 그 줄에 커서가 간다)
 #   검토 화면  「Review your answers」 → 1(Submit answers)
-_ASK_ROW = re.compile(r"^(❯)?\s*(\d+)\.\s+(?:\[(.)\]\s+)?(.*?)\s*$")
-_ASK_SUBMIT = re.compile(r"^(❯)?\s+Submit\s*$")
-_REVIEW_ROW = re.compile(r"^(❯)?\s*\d+\.\s+(Submit answers|Cancel)\s*$")   # 검토 화면의 제출·취소 줄
+_ASK_ROW = re.compile(r"^\s*(❯)?\s*(\d+)\.\s+(?:\[(.)\]\s+)?(.*?)\s*$")   # 2.1.339 는 창 전체를 두 칸 들여 그린다
+_ASK_SUBMIT = re.compile(r"^\s*(❯)?\s*(?:Submit|Next)\s*$")   # 2.1.346 다중 선택은 마지막이 아닌 질문에서 「Next」
+_REVIEW_ROW = re.compile(r"^\s*(❯)?\s*\d+\.\s+(Submit answers|Cancel)\s*$")   # 검토 화면의 제출·취소 줄
+_ASK_FOOT = re.compile(r"Enter to (?:select|submit|confirm)|↑/↓ to navigate|Esc to cancel|←/→ to switch|ctrl\+g to edit|space to toggle", re.I)
+# 질문 창이 떠 있다는 표시 — 2.1.346 은 커서 자리마다 다르다: 선택지 「enter to select」, 다중 선택 「space to toggle」,
+# 직접 입력 줄 「enter to submit」, Next·Submit 줄 「enter to confirm」
+_ASK_FOOT_ON = re.compile(r"Enter to (?:select|submit|confirm)|space to toggle", re.I)
 _ask_lock = threading.Lock()
 
 
@@ -1358,6 +1363,18 @@ def ask_on_screen(t):
     return False if _input_line_of(lines) is not None else None
 
 
+def _ask_head(s):
+    """질문 창 머리(탭) 줄인지. 예전(~2.1.334): 「← ☐ 질문1 ☐ 질문2 ✔ Submit →」·질문 하나면 「☐ 머리말」.
+    2.1.339 부터: 「Ask  질문1   질문2   Submit」·질문 하나면 「Ask · 머리말」(체크 상자·화살표 없음)이고, 아래 안내 줄이 「←/→ to switch · Enter to select …」로
+    바뀌어 「←」로 시작한다 — 그 안내 줄을 머리로 읽어 질문·선택지가 비고 「질문 창이 보이지 않습니다」로 멈췄다(12-13)."""
+    if not s or s.startswith("←/→"):
+        return False
+    return s.startswith("←") or (s[:1] in ("☐", "☒") and len(s) < 80) or bool(_ASK_HEAD_NEW.match(s))
+
+
+_ASK_HEAD_NEW = re.compile(r"^Ask(?: {2,}| · )\S.{0,160}$")   # 질문이 여럿: 「Ask  A   B   Submit」 · 하나: 「Ask · 머리말」
+
+
 def _ask_view(lines):
     """질문 창 화면 해석. {'kind': 'question'|'review', ...} 또는 None(창이 없음)."""
     # v2.1.316 은 질문 글 앞에 세로줄(「│ 질문…」)을 그린다 — 떼고 읽는다(그대로 두면 질문 글이 달라 「창이 안 보인다」로 멈췄다)
@@ -1365,13 +1382,16 @@ def _ask_view(lines):
     lines = [re.sub(r"^\s*│\s?", "", ln.replace("\xa0", " ")).rstrip() for ln in lines]
     # 검토 화면은 v2.1.334 부터 아래의 「Ready to submit your answers?」 줄 없이 제출·취소 줄로 끝난다(그 줄만 보다가 검토 화면을
     # 못 알아봐 「검토 화면이 나오지 않았습니다」로 멈췄다)
-    review = any(ln.strip() == "Review your answers" for ln in lines) and any(_REVIEW_ROW.match(ln) for ln in lines[-25:])
-    if not review and not any("Enter to select" in ln or "Ready to submit your answers" in ln for ln in lines[-25:]):
+    # 2.1.346 의 검토 화면은 제목(Review your answers) 없이 탭 줄 아래 「머리말:  답」 줄들과 「1. Submit answers / 2. Cancel」
+    review = any(_REVIEW_ROW.match(ln) for ln in lines[-25:]) and (
+        any(ln.strip() == "Review your answers" for ln in lines)
+        or any((m := _REVIEW_ROW.match(ln)) and m.group(2) == "Submit answers" for ln in lines[-25:]))
+    # 직접 입력 줄에 커서가 있으면 안내 줄이 「enter to submit · ctrl+g to edit in … · esc to cancel」로 바뀐다(2.1.346)
+    if not review and not any(_ASK_FOOT_ON.search(ln) or "Ready to submit your answers" in ln for ln in lines[-25:]):
         return None
     top = None
     for i in range(len(lines) - 1, -1, -1):
-        s = lines[i].strip()
-        if s.startswith("←") or (s[:1] in ("☐", "☒") and len(s) < 80):
+        if _ask_head(lines[i].strip()):
             top = i
             break
     if top is None:
@@ -1394,6 +1414,18 @@ def _ask_view(lines):
             elif s and cur is not None:   # 칸 너비에서 감긴 줄 — 답이면 답에, 아니면 질문에 잇는다
                 cur[1 if in_answer else 0] += " " + s
         return {"kind": "review", "answers": answers}
+    if review:   # 2.1.346: 「Color:  Blue」 — 머리말과 답을 빈칸 두 개 이상으로 가른다. 감긴 줄은 앞 답에 잇는다
+        answers = []
+        for ln in body:
+            s = ln.strip()
+            if s.startswith("Ready to submit") or _REVIEW_ROW.match(ln):
+                break
+            m = re.match(r"^(.+?):\s{2,}(.*)$", s)
+            if m:
+                answers.append([m.group(1).strip(), m.group(2).strip()])
+            elif s and answers:
+                answers[-1][1] += " " + s
+        return {"kind": "review", "answers": answers}
     question, rows, submit_cursor, started = [], [], False, False
     # 선택지 아래 가로줄 밑의 「N. Chat about this」 — 답하지 않고 대화로(질문을 거절하고 입력칸으로 돌아간다)
     chat = next((int(m.group(2)) for m in (_ASK_ROW.match(ln) for ln in body) if m and m.group(4).strip() == "Chat about this"), None)
@@ -1405,6 +1437,8 @@ def _ask_view(lines):
                          "box": m.group(3) is not None, "cursor": bool(m.group(1)), "more": []})
         elif _ASK_SUBMIT.match(ln):
             submit_cursor = bool(_ASK_SUBMIT.match(ln).group(1))
+        elif _ASK_FOOT.search(ln):
+            break   # 맨 아래 안내 줄 — 2.1.339 는 그 위에 가로줄이 없어 마지막 선택지의 설명으로 붙었다
         elif started and rows and ln.strip() and not ln.startswith("─"):
             rows[-1]["more"].append(ln.strip())   # 그 선택지의 설명 줄, 또는 직접 입력한 글이 감긴 줄
         elif not started and ln.strip():
@@ -1415,7 +1449,7 @@ def _ask_view(lines):
 
 
 def _ask_top(lines, barred, review):
-    """탭 줄(「← ☐ … ✔ Submit →」)이 없는 창의 머리 위치. 칸이 좁고 낮아 질문 창이 화면에 다 안 들어가면 Claude Code 가 탭 줄을
+    """탭 줄(「← ☐ … ✔ Submit →」·「Ask  … Submit」)이 없는 창의 머리 위치. 칸이 좁고 낮아 질문 창이 화면에 다 안 들어가면 Claude Code 가 탭 줄을
     빼고 그린다(「↑ 3 more lines」) — 그 줄만 찾다가 「질문 창이 보이지 않습니다」로 멈췄다. 검토 화면은 제목 줄 바로 위,
     질문 화면은 첫 선택지(1.) 위의 세로줄(│) 붙은 질문 글 묶음 바로 위. 못 찾으면 None."""
     if review:
@@ -1458,8 +1492,7 @@ def _ask_fits(scr):
     """질문 창이 화면에 다 들어갔는지 — 칸이 좁고 낮으면 Claude Code 가 위를 잘라 그리고(탭 줄·질문 글·앞 선택지까지)
     「↑ 16 more lines」를 붙인다. 그러면 질문·선택지를 확인할 수 없어 창을 잠깐 늘린다."""
     lines = [ln.strip() for ln in scr or []]
-    return not any(_MORE_LINES.search(ln) for ln in lines[-30:]) and \
-        any(ln.startswith("←") or ln.startswith("☐") or ln.startswith("☒") for ln in lines)
+    return not any(_MORE_LINES.search(ln) for ln in lines[-30:]) and any(_ask_head(ln) for ln in lines)
 
 
 @_serial
@@ -1550,18 +1583,20 @@ def rc_disconnect(t):
 
 
 OTHER_PLACEHOLDER = "Type something."   # 빈 직접 입력 줄의 자리 글(v2.1.318 실측)
+# 2.1.339 는 「Type something else」 — 빈 줄로 본다
+_OTHER_EMPTY = {_norm_q(x) for x in (OTHER_PLACEHOLDER, "Type something", "Type something else", "Type something else.")}
 
 
 def _clear_other(t, row, view, n):
     """직접 입력 줄에 남은 글(앞선 시도·사용자가 쓰다 만 것)을 Ctrl+U 로 지운다. 못 지웠으면 안내 문구, 지웠으면 None.
     빈 줄의 자리 글(「Type something」 등)은 그대로 둬도 된다 — 지운 뒤 글이 바뀌었는지로만 본다."""
     before = _other_text(row)
-    if not before or before == _norm_q(OTHER_PLACEHOLDER):   # 빈 줄(자리 글만)
+    if not before or before in _OTHER_EMPTY:   # 빈 줄(자리 글만)
         return None
     _raw(t, "\x15")
     v = view(lambda v: v and len(v["rows"]) > n and _other_text(v["rows"][n]) != before, tries=8)
     after = _other_text(v["rows"][n]) if v and len(v["rows"]) > n else before
-    if after != before and (after == _norm_q(OTHER_PLACEHOLDER) or len(after) < len(before)):
+    if after != before and (after in _OTHER_EMPTY or len(after) < len(before)):
         return None
     return "직접 입력 칸에 이미 다른 글이 있어 넣지 않았습니다"
 
@@ -1585,6 +1620,14 @@ def _answer_ask(t, questions, answers):
 
     needs_review = len(questions) > 1 or any(q.get("multiSelect") for q in questions)
 
+    def off_other():
+        """커서가 직접 입력 줄에 있으면 한 줄 위로 — 그 줄에서는 ←/→ 가 질문을 넘기지 않고 글 안의 커서만 옮긴다(2.1.346 실측)."""
+        v = _ask_view(_screen(t))
+        rows = (v or {}).get("rows") or []
+        if v and v["kind"] == "question" and len(rows) > 1 and rows[-1]["cursor"]:
+            _raw(t, UP)
+            time.sleep(0.25)
+
     def review_ok(v):
         """검토 화면의 답이 보드에서 고른 답과 같은지 — (같은지, 다른 답 안내)."""
         for (qt, got), q, a in zip(v["answers"], questions, answers):
@@ -1604,6 +1647,7 @@ def _answer_ask(t, questions, answers):
             _raw(t, "1")
             return (True, "답을 보냈습니다") if view(lambda v: v is None) is None else stop("제출했지만 질문 창이 아직 닫히지 않았습니다")
         for _ in range(len(questions) + 1):
+            off_other()
             _raw(t, LEFT)
             time.sleep(0.3)
             if is_q(0)(_ask_view(_screen(t))):
@@ -1613,6 +1657,7 @@ def _answer_ask(t, questions, answers):
     elif cur and cur["kind"] == "question" and not is_q(0)(cur):
         k = next((k for k in range(1, len(questions)) if is_q(k)(cur)), 0)
         for _ in range(k):
+            off_other()
             _raw(t, LEFT)
             time.sleep(0.3)
             if is_q(0)(_ask_view(_screen(t))):
