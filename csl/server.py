@@ -1533,10 +1533,23 @@ def delete_sessions(conn, sid):
     rows = [dict(r) for r in conn.execute("SELECT session_id, state, agent, terminal, cwd, last_activity, title FROM sessions"
                                           " WHERE session_id IN (%s)" % ",".join("?" * len(ids)), list(ids))]
     running = focus.running_sessions() or {}
+    held = []
     for r in rows:
-        alive = codex.tab_of(r) if r["agent"] == "codex" else r["session_id"] in running
+        if r["agent"] == "codex":
+            alive = codex.tab_of(r)
+            if alive and codex.held(alive):   # Codex 앱이 쥔 대화의 잠긴 보드 터미널 — 그것만 닫고 지운다
+                held.append(r)
+                continue
+            if not alive and codex.desktop_session(r):   # Codex 앱의 대화 — 앱은 건드리지 않고 보드 기록만 지운다
+                continue
+        else:
+            alive = r["session_id"] in running
         if r["state"] in ("working", "waiting") or alive:
             return 409, {"error": "아직 열려 있는 세션입니다(「%s」) — 종료한 뒤 지워 주세요" % (r["title"] or r["session_id"][:8])}
+    for r in held:
+        code, out = codex_release(conn, r)
+        if code != 200:
+            return code, out
     marks, args = ",".join("?" * len(ids)), list(ids)
     for table in ("turns", "notes", "events", "asides"):
         conn.execute("DELETE FROM %s WHERE session_id IN (%s)" % (table, marks), args)
@@ -1741,7 +1754,33 @@ def _codex_terminate(sess):
     return terminate_agent(pid, lambda: pid in codex.running_pids()[0], "codex")
 
 
+def codex_release(conn, sess):
+    """Codex 앱이 대화를 쥐고 있어 읽기 전용(🔒 open in another app)인 보드 쪽 codex 만 닫는다 — 앱의 대화는 그대로라
+    세션을 끝내지 않고 「Codex 앱 세션」으로 되돌린다. (HTTP 코드, 본문)"""
+    tg = codex.tab_of(sess)
+    if not (tg and codex.held(tg)):
+        return 409, {"error": "읽기 전용으로 잠긴 보드 터미널이 없습니다"}
+    gone = lambda: (tg.terminal.info(tg.handle) or {}).get("agent") != "codex"
+    for key in ("q", "\x03"):   # 잠금 화면의 「⌃c/q exit」
+        tg.terminal.write(tg.handle, key)
+        for _ in range(6):
+            time.sleep(0.5)
+            if gone():
+                break
+        if gone():
+            break
+    if not gone():
+        return 502, {"error": "보드 터미널의 Codex 가 끝나지 않았습니다 — 터미널에서 q 를 눌러 주세요"}
+    REAPED.add(tg.handle)
+    LAUNCHED.pop(tg.handle, None)
+    tg.terminal.close(tg.handle)
+    conn.execute("UPDATE sessions SET terminal=? WHERE session_id=?", (json.dumps({"codex_desktop": True}), sess["session_id"]))
+    return 200, {"ok": True, "message": "보드 터미널을 닫았습니다 — 대화는 Codex 앱에 그대로 있습니다"}
+
+
 def codex_quit(conn, sess, body):
+    if codex_held(sess):
+        return codex_release(conn, sess)
     tg = codex_tab(conn, sess)
     if not tg:
         if codex.desktop_session(sess):

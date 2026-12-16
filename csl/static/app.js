@@ -3214,7 +3214,8 @@ function openColMenu(btn) {
       <button class="cm-item" data-cm="archive">🗄 ${s.archived ? "보관 해제" : "보관"} <span class="muted">${s.archived ? "" : "보드에서 숨기기"}</span></button>
       ${canImport ? `<button class="cm-item" data-cm="import">⇄ 보드 터미널로 가져오기 <span class="muted">${off ? "이어 열기" : s.desktop ? "Codex 앱에서 옮기기" : "다른 터미널에서 옮기기"}</span></button>` : ""}
       ${s.term_web && !off ? `<button class="cm-item" data-cm="restart">↻ 세션 다시 시작 <span class="muted">업데이트 반영 · 같은 대화로</span></button>` : ""}
-      ${s.state !== "ended" && !s.desktop ? `<button class="cm-item danger" data-cm="quit">⏻ 세션 종료 <span class="muted">Codex 를 닫고(/quit) 터미널 탭도 닫기</span></button>` : ""}
+      ${s.cx_held ? `<button class="cm-item" data-cm="release">⏻ 보드 터미널 닫기 <span class="muted">잠긴 보드 쪽만 · 대화는 Codex 앱에 그대로</span></button>`
+        : s.state !== "ended" && !s.desktop ? `<button class="cm-item danger" data-cm="quit">⏻ 세션 종료 <span class="muted">Codex 를 닫고(/quit) 터미널 탭도 닫기</span></button>` : ""}
       <button class="cm-item" data-cm="pin">📌 ${pinOf(s) ? "고정 풀기" : "맨 앞에 고정"} <span class="muted">P</span></button>
       <button class="cm-item" data-cm="diff">🧾 변경 보기 <span class="muted">커밋 안 한 변경</span></button>
     <button class="cm-item" data-cm="gitlog">🌿 커밋 그래프 <span class="muted">브랜치가 갈라지고 합쳐진 것</span></button>
@@ -3222,7 +3223,7 @@ function openColMenu(btn) {
       ${endedTeamItem(s)}
       ${S.dev ? `<button class="cm-item" data-cm="dev-snap">🐞 지금 상태 저장 <span class="muted">개발용 · .dev/</span></button>` : ""}
       ${colWidthOf(sid) ? `<button class="cm-item" data-cm="width-reset">↔ 기본 너비로 <span class="muted">${colWidthOf(sid)}px</span></button>` : ""}
-      ${s.state === "ended" ? `<button class="cm-item danger" data-cm="delete">🗑 보드에서 지우기 <span class="muted">칸·대화 기록</span></button>` : ""}`;
+      ${s.state === "ended" || s.desktop ? `<button class="cm-item danger" data-cm="delete">🗑 보드에서 지우기 <span class="muted">${s.state === "ended" ? "칸·대화 기록" : "칸·대화 기록 · 앱의 대화는 그대로"}</span></button>` : ""}`;
     menu.hidden = false;
     placeMenu(menu, btn, "right", 4);
     return;
@@ -3268,7 +3269,8 @@ $("#colMenu").addEventListener("click", async e => {
     const n = s._fam ? s._fam.members.length : 1;
     item.outerHTML = `<div class="cm-confirm">
       <div>이 칸을 보드에서 지울까요?<br><span class="muted">${n > 1 ? `원본·갈래 ${n}개 세션의 ` : ""}보드 기록(대화·넥스트 액션·활동)을 지웁니다. 되돌릴 수 없습니다.
-        ${isCodex(s) ? "Codex" : "Claude Code"} 쪽 대화 기록은 그대로라 나중에 다시 이어 쓸 수 있습니다</span></div>
+        ${isCodex(s) ? "Codex" : "Claude Code"} 쪽 대화 기록은 그대로라 나중에 다시 이어 쓸 수 있습니다${isCodex(s) && s.desktop && s.state !== "ended"
+          ? `<br>Codex 앱의 대화는 건드리지 않습니다${s.cx_held ? " · 잠긴 보드 터미널은 닫습니다" : ""} — 앱에서 이 대화를 계속 쓰면 칸이 다시 생깁니다(안 보이게만 하려면 보관)` : ""}</span></div>
       <div class="cm-confirm-btns"><button class="btn" data-cm="cancel">취소</button><button class="btn danger" data-cm="delete-yes">지우기</button></div>
     </div>`;
     menu.querySelector('[data-cm="cancel"]').focus();
@@ -3387,6 +3389,10 @@ $("#colMenu").addEventListener("click", async e => {
     const wtPick = menu.querySelector('input[name="cmWt"]:checked');
     try { toast((await api("POST", `/api/sessions/${sid}/quit`, { force: !!item.dataset.force, worktree: wtPick ? wtPick.value : "" })).message); }
     catch (err) { toast(err.message); }
+    return refresh(sid);
+  }
+  if (item.dataset.cm === "release") {   // Codex 앱이 쥔 대화의 잠긴 보드 터미널만 닫는다(세션 종료 아님) — 서버 quit 가 알아서 고른다
+    try { toast((await api("POST", `/api/sessions/${sid}/quit`, {})).message); } catch (err) { toast(err.message); }
     return refresh(sid);
   }
   if (item.dataset.cm === "delete-yes") {
