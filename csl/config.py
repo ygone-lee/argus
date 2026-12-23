@@ -10,10 +10,21 @@ from csl import store
 
 _REPO = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 MODELS = ["sonnet", "opus", "haiku", "fable"]
-# 카드 대화에서 고르는 모델(화면 이름 → Claude Code --model 에 넘기는 정확한 ID)
-CARDCHAT_MODELS = {"Sonnet 5.5": "claude-sonnet-5-5", "Opus 5.5": "claude-opus-5-5", "Fable 5.2": "claude-fable-5-2", "Fable 5.1": "claude-fable-5-1",
+# Claude Code /model 선택 창의 모델 이름 → --model 에 넘기는 정확한 ID. 카드 대화·칸의 모델 칩이 이 목록을 쓴다.
+# 별칭(opus·sonnet …)은 계열에서 이 목록의 첫 것 — 새 모델은 그 계열 맨 앞에 넣는다(model_id)
+CARDCHAT_MODELS = {"Sonnet 5.5": "claude-sonnet-5-5", "Opus 5.6": "claude-opus-5-6", "Opus 5.5": "claude-opus-5-5", "Fable 5.2": "claude-fable-5-2", "Fable 5.1": "claude-fable-5-1",
                    "Haiku 5.5": "claude-haiku-5-5"}
 EFFORTS = ["low", "medium", "high", "xhigh", "max"]
+
+
+def model_id(name):
+    """모델 별칭(opus …)·화면 이름(Opus 5.6) → 정확한 ID(claude-opus-5-6). 별칭은 그 계열에서 CARDCHAT_MODELS 의 첫 것.
+    모르는 값(이미 ID 등)은 그대로."""
+    if name in CARDCHAT_MODELS:
+        return CARDCHAT_MODELS[name]
+    if name in MODELS:
+        return next((v for k, v in CARDCHAT_MODELS.items() if k.lower().startswith(name)), name)
+    return name
 BRAIN_PERMS = ["auto", "manual", "acceptEdits", "plan"]   # claude --permission-mode 값(manual = 명령마다 묻기)
 CODEX_PERMS = ["bypassPermissions", "auto", "default", "readonly", ""]   # codex.perm_args 가 실행 옵션으로 바꾼다
 

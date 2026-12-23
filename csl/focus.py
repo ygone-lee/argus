@@ -606,7 +606,7 @@ def _screen(t):
 
 
 # ---------------------------------------------------------------- 새 세션(보드에서 Claude Code 시작)
-NEW_MODELS = set(config.MODELS)
+NEW_MODELS = set(config.MODELS) | set(config.CARDCHAT_MODELS.values())   # 별칭(opus) · 정확한 ID(claude-opus-5-6)
 
 
 def open_projects():

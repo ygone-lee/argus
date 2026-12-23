@@ -612,8 +612,9 @@ def resume_flags(conn, sid):
     if not r:
         return ""
     out = []
-    if re.fullmatch(r"claude-[a-z0-9.\-]+|" + "|".join(config.MODELS), r["model"] or ""):
-        out.append("--model " + r["model"])
+    model = config.model_id(r["model"] or "")   # 보드에서 바꾼 뒤엔 「Opus 5.6」 같은 화면 이름으로 남아 있다
+    if re.fullmatch(r"claude-[a-z0-9.\-]+|" + "|".join(config.MODELS), model):
+        out.append("--model " + model)
     if (r["effort"] or "") in config.EFFORTS:
         out.append("--effort " + r["effort"])
     if (r["permission_mode"] or "") in RESUME_PERMS:
@@ -3114,6 +3115,7 @@ class Handler(BaseHTTPRequestHandler):
                 extra.append("--worktree")
             # 모델을 아예 안 보냈으면(브레인 ./argus new) 설정의 새 세션 기본 모델. 보드 창은 고른 값을 늘 보낸다("" = Claude Code 설정대로)
             model = body["model"] if "model" in body else config.get(conn, "new_default_model")
+            model = config.model_id(model) if model else model   # opus → claude-opus-5-6(별칭이 옛 모델을 가리키지 않게)
             # terminal: "web" 이면 보드 터미널(칸 안의 xterm.js)에. 없으면 기본 터미널(Orca 등)
             # 새 세션은 늘 보드 터미널(보드 전용 tmux 서버 — 칸 안에서 터미널을 연다)에 띄운다
             tg, err = focus.new_claude_terminal(cwd, model or None, extra=" ".join(extra), terminal="web")
