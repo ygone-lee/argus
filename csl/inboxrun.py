@@ -75,7 +75,7 @@ def _run(rid):
     status, summary, err, cost = "error", None, None, None
     try:
         model = conn.execute("SELECT model FROM inbox_runs WHERE id=?", (rid,)).fetchone()[0]
-        cmd = [_claude_bin(), "-p", PROMPT, "--model", model, "--session-id", sid, "--no-session-persistence",
+        cmd = [_claude_bin(), "-p", PROMPT, "--model", config.model_id(model), "--session-id", sid, "--no-session-persistence",
                "--output-format", "json", "--permission-mode", "dontAsk", "--append-system-prompt", SYSTEM,
                "--allowedTools", *ALLOW, "--disallowedTools", *DENY]
         try:

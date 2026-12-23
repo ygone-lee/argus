@@ -12,7 +12,8 @@ _REPO = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__))
 MODELS = ["sonnet", "opus", "haiku", "fable"]
 # Claude Code /model 선택 창의 모델 이름 → --model 에 넘기는 정확한 ID. 카드 대화·칸의 모델 칩이 이 목록을 쓴다.
 # 별칭(opus·sonnet …)은 계열에서 이 목록의 첫 것 — 새 모델은 그 계열 맨 앞에 넣는다(model_id)
-CARDCHAT_MODELS = {"Sonnet 5.5": "claude-sonnet-5-5", "Opus 5.6": "claude-opus-5-6", "Opus 5.5": "claude-opus-5-5", "Fable 5.2": "claude-fable-5-2", "Fable 5.1": "claude-fable-5-1",
+CARDCHAT_MODELS = {"Sonnet 5.6": "claude-sonnet-5-6", "Sonnet 5.5": "claude-sonnet-5-5",
+                   "Opus 5.6": "claude-opus-5-6", "Opus 5.5": "claude-opus-5-5", "Fable 5.2": "claude-fable-5-2", "Fable 5.1": "claude-fable-5-1",
                    "Haiku 5.5": "claude-haiku-5-5"}
 EFFORTS = ["low", "medium", "high", "xhigh", "max"]
 
@@ -25,6 +26,8 @@ def model_id(name):
     if name in MODELS:
         return next((v for k, v in CARDCHAT_MODELS.items() if k.lower().startswith(name)), name)
     return name
+
+
 BRAIN_PERMS = ["auto", "manual", "acceptEdits", "plan"]   # claude --permission-mode 값(manual = 명령마다 묻기)
 CODEX_PERMS = ["bypassPermissions", "auto", "default", "readonly", ""]   # codex.perm_args 가 실행 옵션으로 바꾼다
 
@@ -77,7 +80,7 @@ SCHEMA = [
      "넣어 두면 인박스 카드의 「원문 ↗」을 브라우저 탭 없이 슬랙 앱에서 바로 엽니다(⌥ 누르고 누르면 브라우저로). "
      "슬랙을 브라우저로 열었을 때 주소 app.slack.com/client/<ID>/… 의 그 값 — Enterprise Grid 면 조직 ID(E…) 하나로 모든 워크스페이스가 열립니다. "
      "비우면 지금처럼 브라우저 탭으로 엽니다."),
-    ("cardchat_model", "브레인", "카드 대화 모델", "choice", "Sonnet 5.5", list(CARDCHAT_MODELS),
+    ("cardchat_model", "브레인", "카드 대화 모델", "choice", "Sonnet 5.6", list(CARDCHAT_MODELS),
      "인박스 카드의 「💬 대화」에 쓰는 모델(정확한 버전). 카드마다 따로 대화하므로 브레인 대화 맥락을 쓰지 않습니다."),
     ("cardchat_effort", "브레인", "카드 대화 effort", "choice", "", [""] + EFFORTS,
      "비우면 모델 기본값. 대화 영역에서 카드마다 바꿀 수도 있습니다."),

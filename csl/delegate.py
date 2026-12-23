@@ -142,7 +142,7 @@ def _summarize(card_id):
             ("출처", "channel"), ("보낸 사람", "author"), ("요약", "summary"), ("할 일", "todo"),
             ("지금 답장 초안", "reply_draft")) if card.get(f)) + \
             "\n\n## 맡긴 세션: %s\n%s" % (s["title"] if s else "", _record(turns))
-        model = config.CARDCHAT_MODELS.get(config.get(conn, "cardchat_model"), "claude-sonnet-5-5")
+        model = config.CARDCHAT_MODELS.get(config.get(conn, "cardchat_model"), config.model_id("sonnet"))
         os.makedirs(RUN_DIR, exist_ok=True)
         try:
             r = subprocess.run([_claude_bin(), "-p", SUMMARY, "--model", model, "--no-session-persistence", "--tools", "",

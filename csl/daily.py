@@ -266,7 +266,7 @@ def _run(day):
         try:
             with open(log, "w") as lf:
                 r = subprocess.run(
-                    [_claude_bin(), "-p", INSTRUCTION.format(day=day), "--model", model,
+                    [_claude_bin(), "-p", INSTRUCTION.format(day=day), "--model", config.model_id(model),
                      "--no-session-persistence", "--tools", "", "--output-format", "stream-json", "--verbose"],
                     input=text, stdout=lf, stderr=subprocess.PIPE, text=True, timeout=timeout,
                     cwd=RUN_DIR, env=_clean_env(),

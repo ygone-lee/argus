@@ -323,7 +323,7 @@ def _label(conn, model, effort):
 def _model_args(label):
     """답 줄에 남긴 「Opus 5.5 · high」 → claude 인자. 예전 줄(sonnet 등 별칭만)도 그대로 된다."""
     name, _, effort = (label or "sonnet").partition(" · ")
-    args = ["--model", config.CARDCHAT_MODELS.get(name, name)]
+    args = ["--model", config.model_id(name)]
     return args + ["--effort", effort] if effort in config.EFFORTS else args
 
 
